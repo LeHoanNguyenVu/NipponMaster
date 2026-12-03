@@ -76,7 +76,7 @@ export default function Sidebar({ currentScreen, onNavigate, isOpen, onClose }: 
   ];
 
   const navItems = isAdmin
-    ? allNavItems.filter((item) => item.id !== 'beginner')
+    ? allNavItems.filter((item) => !['beginner', 'kanji', 'grammar', 'exams'].includes(item.id))
     : isStarter
       ? allNavItems.filter((item) => ['dashboard', 'beginner', 'translation', 'sensei', 'pricing'].includes(item.id))
       : allNavItems;

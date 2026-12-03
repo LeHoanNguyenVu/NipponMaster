@@ -81,6 +81,17 @@ public class AuthServiceImpl implements AuthService {
             throw new BusinessException("Tài khoản đã bị vô hiệu hóa");
         }
 
+        // Kiểm tra đúng cổng đăng nhập Học viên / Giảng viên (Admin tự nhận diện không cần chọn cổng riêng)
+        if (request.getExpectedRole() != null && !request.getExpectedRole().isBlank()) {
+            String portal = request.getExpectedRole().trim().toUpperCase();
+            User.Role actual = user.getRole();
+            if (actual != User.Role.ADMIN
+                    && (("STUDENT".equals(portal) && actual == User.Role.TEACHER)
+                    || ("TEACHER".equals(portal) && actual != User.Role.TEACHER))) {
+                throw new BusinessException("Tài khoản không hợp lệ");
+            }
+        }
+
         log.info("Đăng nhập thành công: {}", user.getEmail());
 
         // Tạo JWT token thật

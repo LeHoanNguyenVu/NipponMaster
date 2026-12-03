@@ -13,4 +13,7 @@ public class LoginRequest {
 
     @NotBlank(message = "Mật khẩu không được để trống")
     private String password;
+
+    // Cổng đăng nhập người dùng chọn trên UI (STUDENT / TEACHER); ADMIN luôn tự nhận diện qua tài khoản
+    private String expectedRole;
 }

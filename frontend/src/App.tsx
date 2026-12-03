@@ -64,18 +64,24 @@ export default function App() {
   };
 
   const isGraduated = isBeginnerGraduated();
-  const isStaff = ['admin', 'system', 'teacher'].includes((user?.role || '').toLowerCase());
+  const normalizedRole = (user?.role || '').toLowerCase();
+  const isAdmin = normalizedRole === 'admin' || normalizedRole === 'system';
+  const isStaff = isAdmin || normalizedRole === 'teacher';
   const rawLevel = (user?.jlptLevel || localStorage.getItem('nippon_user_level') || 'STARTER').toUpperCase();
   const isStarter = !isStaff && rawLevel === 'STARTER' && !isBeginnerGraduated();
 
-  // Route guard: Nếu ở level Nhập Môn mà screen trỏ vào module N5 đang bị ẩn, tự động điều hướng sang Khóa Nhập Môn
+  // Route guard: Ẩn các module học viên (Kho Hán tự, Ngữ pháp, Đề JLPT, Nhập môn) khỏi Admin;
+  // đồng thời chặn học viên Nhập Môn nhảy vào module N5 đang khóa.
   useEffect(() => {
-    if (isStarter && ['kanji', 'grammar', 'reading', 'exams'].includes(currentScreen)) {
+    if (isAdmin && ['beginner', 'kanji', 'grammar', 'exams'].includes(currentScreen)) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCurrentScreen('dashboard');
+      window.history.replaceState(null, '', '#/dashboard');
+    } else if (isStarter && ['kanji', 'grammar', 'reading', 'exams'].includes(currentScreen)) {
       setCurrentScreen('beginner');
       window.history.replaceState(null, '', '#/beginner');
     }
-  }, [isStarter, currentScreen]);
+  }, [isAdmin, isStarter, currentScreen]);
 
   // Configure GSAP globally for prefers-reduced-motion
   useEffect(() => {
@@ -276,7 +282,7 @@ export default function App() {
   }
 
   // Onboarding flow: New student who hasn't completed onboarding yet
-  if (isAuthenticated && user && user.onboardingCompleted === false) {
+  if (isAuthenticated && user && !isStaff && user.onboardingCompleted === false) {
     return (
       <OnboardingScreen
         onDone={() => {
@@ -320,9 +326,9 @@ export default function App() {
             />
           )}
 
-          {currentScreen === 'exams' && <Exams />}
-          {currentScreen === 'kanji' && <Kanji />}
-          {currentScreen === 'grammar' && <Grammar />}
+          {!isAdmin && currentScreen === 'exams' && <Exams />}
+          {!isAdmin && currentScreen === 'kanji' && <Kanji />}
+          {!isAdmin && currentScreen === 'grammar' && <Grammar />}
           {currentScreen === 'reading' && <ReadingScreen onNavigate={navigateTo} />}
           {currentScreen === 'translation' && <Translation />}
           {currentScreen === 'sensei' && (
@@ -332,7 +338,7 @@ export default function App() {
             />
           )}
           {currentScreen === 'pricing' && <Pricing />}
-          {currentScreen === 'beginner' && <BeginnerCourseHub />}
+          {!isAdmin && currentScreen === 'beginner' && <BeginnerCourseHub />}
 
         </main>
         <FloatingSenseiButton

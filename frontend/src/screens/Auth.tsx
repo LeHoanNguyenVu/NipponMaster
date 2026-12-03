@@ -103,7 +103,7 @@ export default function Auth({ onAuthSuccess, onBack }: AuthProps) {
   const [loginForm, setLoginForm] = useState({
     usernameOrEmail: '',
     password: '',
-    role: 'student' as 'student' | 'teacher' | 'system',
+    role: 'student' as 'student' | 'teacher',
   });
 
   // REGISTER STATE
@@ -125,7 +125,7 @@ export default function Auth({ onAuthSuccess, onBack }: AuthProps) {
       await login({
         username: loginForm.usernameOrEmail,
         password: loginForm.password,
-        role: loginForm.role,
+        expectedRole: loginForm.role,
       });
     } catch (err) {
       // Error handled by store
@@ -348,17 +348,19 @@ export default function Auth({ onAuthSuccess, onBack }: AuthProps) {
             </div>
           </div>
 
-          {/* Role Selection */}
-          <div className="flex justify-between px-2 font-serif">
+          {/* Role Selection (Admin tự nhận diện qua tài khoản/mật khẩu từ backend) */}
+          <div className="flex justify-center gap-12 px-2 font-serif">
             {[
               { id: 'student', label: t('auth:login.roles.student', 'Học viên'), icon: GraduationCap },
               { id: 'teacher', label: t('auth:login.roles.teacher', 'Giảng viên'), icon: Presentation },
-              { id: 'system', label: t('auth:login.roles.admin', 'Quản trị'), icon: ShieldAlert }
             ].map(r => (
               <button
                 key={r.id}
                 type="button"
-                onClick={() => setLoginForm({ ...loginForm, role: r.id as any })}
+                onClick={() => {
+                  clearError();
+                  setLoginForm({ ...loginForm, role: r.id as 'student' | 'teacher' });
+                }}
                 className="flex flex-col items-center gap-2 group cursor-pointer"
               >
                 <div className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${loginForm.role === r.id ? 'bg-primary/10 text-primary border border-primary/20' : 'bg-surface-container-low text-outline group-hover:bg-surface-container-high'}`}>

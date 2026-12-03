@@ -101,12 +101,28 @@ export const useAuthStore = create<AuthState>((set) => ({
   login: async (credentials, rememberDevice = true) => {
     set({ isLoading: true, error: null });
     try {
-      const payload = {
+      const expectedRole = credentials.expectedRole
+        ? String(credentials.expectedRole).trim().toUpperCase()
+        : undefined;
+      const payload: Record<string, string> = {
         email: credentials.email || credentials.username || credentials.usernameOrEmail,
-        password: credentials.password
+        password: credentials.password,
       };
+      if (expectedRole) {
+        payload.expectedRole = expectedRole;
+      }
       const response = await axiosClient.post<any, any>('/auth/login', payload);
       const data = response?.data ?? response;
+      const actualRole = String(data.user?.role || '').toUpperCase();
+      // Chặn trường hợp backend cũ chưa restart vẫn trả token khi lệch cổng Học viên <-> Giảng viên
+      if (expectedRole && actualRole !== 'ADMIN' && actualRole !== 'SYSTEM') {
+        if (
+          (expectedRole === 'STUDENT' && actualRole === 'TEACHER') ||
+          (expectedRole === 'TEACHER' && actualRole !== 'TEACHER')
+        ) {
+          throw new Error('Tài khoản không hợp lệ');
+        }
+      }
       const token = data.accessToken;
       const userEmail = data.user.email || data.user.username;
       const lastEmail = localStorage.getItem('nippon_current_user_email');
