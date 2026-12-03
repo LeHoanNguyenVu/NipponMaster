@@ -3,7 +3,7 @@ import {
   Bell, Menu, LogOut, Check, 
   Palette, Shield, Key, CreditCard, Camera, Upload,
   X, CheckCircle, AlertCircle, Laptop,
-  Lock, Settings
+  Lock, Settings, User
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import SettingsModal from './SettingsModal';
@@ -445,6 +445,21 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
 
                 {/* Account & System Management Options */}
                 <div className="space-y-1 pt-1">
+                  {/* Option: Trang cá nhân (chuyển thẳng về #/dashboard/profile) */}
+                  {!isAdmin && (
+                    <button
+                      onClick={() => {
+                        setActiveDropdown(null);
+                        window.location.hash = '#/dashboard/profile';
+                      }}
+                      className="w-full p-2.5 hover:bg-surface-container-low text-xs font-bold text-on-surface flex items-center gap-2.5 transition-colors cursor-pointer"
+                      style={{ borderRadius: '2px' }}
+                    >
+                      <User size={15} className="text-indigo-600" />
+                      <span>Trang cá nhân</span>
+                    </button>
+                  )}
+
                   {/* Option 0: CÀI ĐẶT HỆ THỐNG & NGÔN NGỮ (Highlighted Primary) */}
                   <button
                     onClick={() => {

@@ -1,0 +1,249 @@
+package com.nihongo.api.modules.social.video;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nihongo.api.common.exception.BusinessException;
+import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.common.storage.StorageService;
+import com.nihongo.api.modules.social.common.CursorPageDto;
+import com.nihongo.api.modules.social.common.SocialSecurityLimits;
+import com.nihongo.api.modules.social.common.SocialSecurityLimits.DetectedMedia;
+import com.nihongo.api.modules.social.video.ShortVideoDtos.*;
+import com.nihongo.api.modules.social.video.ShortVideoRepository.VideoCommentMeta;
+import com.nihongo.api.modules.social.video.ShortVideoRepository.VideoMeta;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.*;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ShortVideoService {
+
+    private static final Set<String> VALID_JLPT = Set.of("STARTER", "N5", "N4", "N3", "N2", "N1");
+    private static final Set<String> VALID_CATEGORIES = Set.of(
+            "KAIWA", "PRONUNCIATION", "KANJI_TIP", "GRAMMAR_TIP", "CULTURE", "JLPT_HACK"
+    );
+
+    private final ShortVideoRepository repository;
+    private final StorageService storageService;
+    private final StringRedisTemplate redisTemplate;
+    private final ObjectMapper objectMapper;
+
+    @Value("${social.video.bucket:social-videos}")
+    private String videoBucket = "social-videos";
+
+    @Transactional(readOnly = true)
+    public CursorPageDto<ShortVideoDto> listVideos(
+            Long viewerId,
+            String jlptTag,
+            String category,
+            Long authorId,
+            Long cursor,
+            Integer limit
+    ) {
+        return repository.findVideos(viewerId, jlptTag, category, authorId, cursor, SocialSecurityLimits.clampPageLimit(limit));
+    }
+
+    @Transactional
+    public ShortVideoDto uploadVideo(
+            Long authorId,
+            MultipartFile videoFile,
+            MultipartFile thumbnailFile,
+            String rawTitle,
+            String rawDescription,
+            Integer durationSec,
+            String rawJlptTag,
+            String rawCategory,
+            String subtitlesJson
+    ) {
+        if (videoFile == null || videoFile.isEmpty()) {
+            throw new BusinessException("Vui lòng chọn tệp video ngắn (MP4 hoặc WebM)");
+        }
+        if (videoFile.getSize() > SocialSecurityLimits.MAX_VIDEO_BYTES) {
+            throw new BusinessException("Dung lượng video vượt quá giới hạn 30MB");
+        }
+        String title = validateRequiredText(rawTitle, SocialSecurityLimits.MAX_VIDEO_TITLE_LENGTH, "Tiêu đề video");
+        String description = validateOptionalText(rawDescription, SocialSecurityLimits.MAX_VIDEO_DESC_LENGTH, "Mô tả video");
+
+        int safeDuration = durationSec != null ? durationSec : 0;
+        if (safeDuration < 0 || safeDuration > SocialSecurityLimits.MAX_VIDEO_DURATION_SEC) {
+            throw new BusinessException("Thời lượng video ngắn tối đa " + SocialSecurityLimits.MAX_VIDEO_DURATION_SEC + " giây");
+        }
+
+        String jlptTag = normalizeOptionalEnum(rawJlptTag, VALID_JLPT, "Cấp độ JLPT");
+        String category = normalizeEnum(rawCategory, VALID_CATEGORIES, "KAIWA", "Danh mục video");
+        List<SubtitleCueDto> subtitles = parseSubtitles(subtitlesJson);
+
+        byte[] videoBytes;
+        try {
+            videoBytes = videoFile.getBytes();
+        } catch (IOException e) {
+            throw new BusinessException("Không thể đọc dữ liệu tệp video");
+        }
+        DetectedMedia videoDetected = SocialSecurityLimits.detectValidVideo(videoBytes);
+
+        // Upload thumbnail nếu client gửi kèm (tối đa 1MB, JPEG/PNG/WEBP)
+        String thumbnailUrl = null;
+        if (thumbnailFile != null && !thumbnailFile.isEmpty()) {
+            if (thumbnailFile.getSize() > SocialSecurityLimits.MAX_THUMBNAIL_BYTES) {
+                throw new BusinessException("Ảnh thumbnail vượt quá giới hạn 1MB");
+            }
+            try {
+                byte[] thumbBytes = thumbnailFile.getBytes();
+                DetectedMedia thumbDetected = SocialSecurityLimits.detectValidImage(thumbBytes);
+                String thumbPath = SocialSecurityLimits.buildSafeStoragePath("thumbnails", authorId, thumbDetected.extension());
+                thumbnailUrl = storageService.uploadPublicFile(videoBucket, thumbPath, thumbBytes, thumbDetected.contentType());
+            } catch (IOException e) {
+                throw new BusinessException("Không thể tải lên ảnh thumbnail video");
+            }
+        }
+
+        String videoPath = SocialSecurityLimits.buildSafeStoragePath("videos", authorId, videoDetected.extension());
+        String videoUrl;
+        try {
+            videoUrl = storageService.uploadPublicFile(videoBucket, videoPath, videoBytes, videoDetected.contentType());
+        } catch (IOException e) {
+            throw new BusinessException("Tải video lên lưu trữ thất bại, vui lòng thử lại sau");
+        }
+
+        Long id = repository.insertVideo(
+                authorId, title, description, videoUrl, thumbnailUrl, safeDuration, jlptTag, category, subtitles
+        );
+        return repository.findVideoDetail(id, authorId)
+                .orElseThrow(() -> new ResourceNotFoundException("Short video", id));
+    }
+
+    @Transactional
+    public void deleteVideo(Long videoId, Long userId, boolean isAdmin) {
+        VideoMeta meta = requireActiveVideo(videoId);
+        if (!meta.authorId().equals(userId) && !isAdmin) {
+            throw new AccessDeniedException("Bạn không có quyền xóa video này");
+        }
+        repository.softDeleteVideo(videoId);
+    }
+
+    @Transactional
+    public VideoViewResultDto recordView(Long videoId, Long userId) {
+        VideoMeta meta = requireActiveVideo(videoId);
+        String dedupKey = SocialSecurityLimits.REDIS_VIDEO_VIEW_PREFIX + videoId + ":" + userId;
+        boolean shouldIncrement = true;
+        try {
+            Boolean acquired = redisTemplate.opsForValue().setIfAbsent(
+                    dedupKey, "1", Duration.ofSeconds(SocialSecurityLimits.REDIS_VIDEO_VIEW_TTL_SECONDS)
+            );
+            shouldIncrement = Boolean.TRUE.equals(acquired);
+        } catch (Exception e) {
+            // Fallback an toàn nếu Redis tạm tắt
+            log.debug("Redis view dedup unavailable: {}", e.getMessage());
+        }
+
+        if (!shouldIncrement) {
+            return new VideoViewResultDto(videoId, meta.viewCount(), false);
+        }
+        long updatedCount = repository.incrementViewCount(videoId);
+        return new VideoViewResultDto(videoId, updatedCount, true);
+    }
+
+    @Transactional
+    public VideoLikeResultDto toggleLike(Long videoId, Long userId) {
+        requireActiveVideo(videoId);
+        return repository.toggleLike(videoId, userId);
+    }
+
+    @Transactional(readOnly = true)
+    public CursorPageDto<VideoCommentDto> listComments(Long videoId, Long viewerId, boolean isAdmin, Long cursor, Integer limit) {
+        VideoMeta meta = requireActiveVideo(videoId);
+        int safeLimit = SocialSecurityLimits.clampPageLimit(limit != null ? limit : 20);
+        return repository.findComments(videoId, meta.authorId(), viewerId, isAdmin, cursor, safeLimit);
+    }
+
+    @Transactional
+    public VideoCommentDto addComment(Long videoId, Long userId, boolean isAdmin, String rawContent) {
+        VideoMeta meta = requireActiveVideo(videoId);
+        String content = validateRequiredText(rawContent, SocialSecurityLimits.MAX_VIDEO_COMMENT_LENGTH, "Nội dung bình luận");
+        return repository.insertComment(videoId, meta.authorId(), userId, content, isAdmin);
+    }
+
+    @Transactional
+    public void deleteComment(Long commentId, Long userId, boolean isAdmin) {
+        VideoCommentMeta meta = repository.findCommentMeta(commentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bình luận video", commentId));
+        if (!"ACTIVE".equals(meta.status())) return;
+        if (!meta.authorId().equals(userId) && !meta.videoAuthorId().equals(userId) && !isAdmin) {
+            throw new AccessDeniedException("Bạn không có quyền xóa bình luận này");
+        }
+        repository.softDeleteComment(commentId, meta.videoId());
+    }
+
+    private VideoMeta requireActiveVideo(Long videoId) {
+        VideoMeta meta = repository.findVideoMeta(videoId)
+                .orElseThrow(() -> new ResourceNotFoundException("Short video", videoId));
+        if (!"ACTIVE".equals(meta.status())) {
+            throw new ResourceNotFoundException("Short video", videoId);
+        }
+        return meta;
+    }
+
+    private String validateRequiredText(String raw, int maxLen, String label) {
+        if (raw == null || raw.trim().isEmpty()) {
+            throw new BusinessException(label + " không được để trống");
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() > maxLen) {
+            throw new BusinessException(label + " không được vượt quá " + maxLen + " ký tự");
+        }
+        return trimmed;
+    }
+
+    private String validateOptionalText(String raw, int maxLen, String label) {
+        if (raw == null || raw.isBlank()) return null;
+        String trimmed = raw.trim();
+        if (trimmed.length() > maxLen) {
+            throw new BusinessException(label + " không được vượt quá " + maxLen + " ký tự");
+        }
+        return trimmed;
+    }
+
+    private String normalizeEnum(String raw, Set<String> allowed, String fallback, String label) {
+        if (raw == null || raw.isBlank()) return fallback;
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (!allowed.contains(upper)) {
+            throw new BusinessException(label + " không hợp lệ: " + raw);
+        }
+        return upper;
+    }
+
+    private String normalizeOptionalEnum(String raw, Set<String> allowed, String label) {
+        if (raw == null || raw.isBlank()) return null;
+        String upper = raw.trim().toUpperCase(Locale.ROOT);
+        if (!allowed.contains(upper)) {
+            throw new BusinessException(label + " không hợp lệ: " + raw);
+        }
+        return upper;
+    }
+
+    private List<SubtitleCueDto> parseSubtitles(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            List<SubtitleCueDto> parsed = objectMapper.readValue(json, new TypeReference<>() {});
+            if (parsed.size() > 30) {
+                throw new BusinessException("Tối đa 30 dòng phụ đề cho mỗi video ngắn");
+            }
+            return parsed;
+        } catch (BusinessException be) {
+            throw be;
+        } catch (Exception e) {
+            throw new BusinessException("Định dạng phụ đề không hợp lệ");
+        }
+    }
+}

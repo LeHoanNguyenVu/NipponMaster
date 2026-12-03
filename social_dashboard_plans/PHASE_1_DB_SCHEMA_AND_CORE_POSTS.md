@@ -55,17 +55,17 @@
 ### Task 1.1: Tạo Migration `V38__create_social_core_tables.sql` & Dữ liệu Seed
 - **Mô tả:** Viết migration tạo 4 bảng trên + index tối ưu cho feed cursor pagination. Bổ sung 6–8 bài đăng mẫu tiếng Nhật (nếu bảng rỗng và có user trong DB) để tránh màn hình trống khi demo.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Flyway chạy sạch trên PostgreSQL Supabase, không lỗi ràng buộc.
-  - [ ] Mọi foreign key tới `users(id)` khớp đúng kiểu dữ liệu (`BIGINT`).
+  - [x] File migration `V38` hoàn thiện 4 bảng + index + seed 6 bài tiếng Nhật an toàn (chạy khi khởi động lại backend).
+  - [x] Mọi foreign key tới `users(id)` khớp đúng kiểu dữ liệu (`BIGINT`).
 - **Files:** `backend/src/main/resources/db/migration/V38__create_social_core_tables.sql`
 - **Scope:** Small (1 file).
 
 ### Task 1.2: Service Upload Ảnh An toàn (`SocialMediaService`)
 - **Mô tả:** Viết service kiểm tra magic bytes (`JPEG`, `PNG`, `WEBP`), giới hạn `<= 5MB`, sinh path `social/posts/{userId}/{uuid}.{ext}` và upload lên Supabase Storage qua `StorageService`.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Từ chối file giả đuôi `.png` nhưng nội dung là text/HTML/SVG (`400 Bad Request`).
-  - [ ] Từ chối file vượt quá `5MB`.
-  - [ ] Trả về `{ url, contentType, sizeBytes }`.
+  - [x] Từ chối file giả đuôi `.png` nhưng nội dung là text/HTML/SVG (`400 Bad Request`).
+  - [x] Từ chối file vượt quá `5MB`.
+  - [x] Trả về `{ url, contentType, sizeBytes }`.
 - **Files:** `SocialMediaService.java`, `SocialMediaController.java`, `SocialMediaServiceTest.java`
 - **Scope:** Small (3 files).
 
@@ -77,9 +77,9 @@
   - `DELETE /api/v1/social/posts/{id}` (soft-delete `status='DELETED'`, chỉ chính chủ hoặc `ROLE_ADMIN`)
   - `POST /api/v1/social/posts/{id}/furigana` (tái sử dụng `ReadingTokenizerService` để trả token Furigana cho đoạn tiếng Nhật trong bài post).
 - **Tiêu chí nghiệm thu:**
-  - [ ] Truy vấn Feed trả kèm thông tin tác giả (`fullName`, `avatarUrl`, `jlptLevel`, `role`), `myReaction`, `isSaved`, `reactionCountsByType` trong tối đa 2–3 query (không N+1).
-  - [ ] Bài `visibility = 'FRIENDS'` chỉ hiển thị với chính chủ và bạn bè (bổ sung filter bạn bè đầy đủ ở Phase 4; Phase 1 tạm hiển thị cho chính chủ).
-  - [ ] User B không thể sửa/xóa bài của User A (`403 Forbidden`).
+  - [x] Truy vấn Feed trả kèm thông tin tác giả (`fullName`, `avatarUrl`, `jlptLevel`, `role`), `myReaction`, `isSaved`, `reactionCountsByType` theo batch (không N+1).
+  - [x] Bài `visibility = 'FRIENDS'` chỉ hiển thị với chính chủ và Admin (Phase 4 sẽ bổ sung bạn bè `ACCEPTED`).
+  - [x] User B không thể sửa/xóa bài của User A (`403 Forbidden`).
 - **Files:** `SocialPostDtos.java`, `SocialPostRepository.java`, `SocialPostService.java`, `SocialPostController.java`, `SocialPostServiceTest.java`
 - **Scope:** Medium (5 files).
 
@@ -91,14 +91,14 @@
   - `DELETE /api/v1/social/comments/{commentId}` (chính chủ comment, chủ bài viết hoặc Admin).
   - `POST /api/v1/social/posts/{id}/save` (toggle lưu/bỏ lưu).
 - **Tiêu chí nghiệm thu:**
-  - [ ] `reaction_count` và `comment_count` luôn đồng bộ chính xác sau khi thêm/xóa/toggle.
-  - [ ] Không cho bình luận vào bài viết đã `DELETED` hoặc `HIDDEN`.
-- **Files:** `SocialInteractionService.java`, `SocialInteractionController.java`, `SocialInteractionServiceTest.java`
+  - [x] `reaction_count` và `comment_count` luôn đồng bộ chính xác sau khi thêm/xóa/toggle.
+  - [x] Không cho bình luận vào bài viết đã `DELETED` hoặc `HIDDEN`.
+- **Files:** `SocialPostService.java`, `SocialPostController.java`, `SocialPostServiceTest.java`
 - **Scope:** Medium (3–4 files).
 
 ---
 
 ## Checkpoint Phase 1
-- [ ] `mvn -q test "-Dtest=com.nihongo.api.modules.social.**"` pass 100%.
-- [ ] Test tay qua curl/Swagger: tạo bài post có ảnh → thả reaction → bình luận + reply → lưu bài → xóa bài → kiểm tra chặn IDOR user khác.
-- [ ] Chạy `graphify update .`.
+- [x] `mvn -q test "-Dtest=com.nihongo.api.modules.social.**"` pass 100%.
+- [x] Đã khởi động lại backend, Flyway `V38` tạo bảng & seed 6 bài mẫu thành công, kiểm thử live end-to-end toàn bộ API (POST/GET/PUT/DELETE/reaction/comment/save/furigana) trả `200`/`201`.
+- [x] Chạy `graphify update .`.

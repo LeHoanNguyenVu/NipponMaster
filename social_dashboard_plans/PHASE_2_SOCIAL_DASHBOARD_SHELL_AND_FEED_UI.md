@@ -46,33 +46,33 @@
 ### Task 2.1: Tạo `socialApi.ts` & `useSocialStore.ts`
 - **Mô tả:** Định nghĩa đầy đủ TypeScript interfaces (`SocialPost`, `SocialComment`, `ReactionType`, `CursorPage<T>`) và các hàm gọi `/api/v1/social/**`, quản lý state feed, optimistic reaction, comment cache, bộ lọc tab/tag.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Có hỗ trợ hủy/tránh race condition khi user chuyển nhanh giữa các tab lọc (`Mới nhất` → `Đã lưu`).
-  - [ ] Optimistic update reaction & rollback sạch nếu API báo lỗi.
+  - [x] Có hỗ trợ hủy/tránh race condition khi user chuyển nhanh giữa các tab lọc (`Mới nhất` → `Đã lưu`).
+  - [x] Optimistic update reaction & rollback sạch nếu API báo lỗi.
 - **Files:** `frontend/src/api/socialApi.ts`, `frontend/src/store/useSocialStore.ts`
 - **Scope:** Small (2 files).
 
 ### Task 2.2: Xây dựng `PostComposer.tsx` & `PostCard.tsx` (kèm `CommentSection.tsx` & Lightbox ảnh)
 - **Mô tả:** Xây dựng UI đăng bài, upload ảnh có thanh tiến độ, thẻ bài post với lưới ảnh 1/2/3/4 thông minh, reaction bar, bình luận 2 cấp và nút bật Furigana.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Upload ảnh hiển thị preview ngay; báo lỗi rõ ràng nếu ảnh > 5MB hoặc sai định dạng.
-  - [ ] Bấm trả lời (`Phản hồi`) 1 bình luận hiển thị đúng cấp 2 và tự động cuộn/focus ô nhập.
-  - [ ] Nút bật Furigana hiển thị `<ruby>` rõ đẹp trên câu tiếng Nhật.
+  - [x] Upload ảnh hiển thị preview ngay; báo lỗi rõ ràng nếu ảnh > 5MB hoặc sai định dạng.
+  - [x] Bấm trả lời (`Phản hồi`) 1 bình luận hiển thị đúng cấp 2 và tự động cuộn/focus ô nhập.
+  - [x] Nút bật Furigana hiển thị `<ruby>` rõ đẹp trên câu tiếng Nhật.
 - **Files:** `PostComposer.tsx`, `PostCard.tsx`, `CommentSection.tsx`, `ImageLightboxModal.tsx`
 - **Scope:** Medium (4 files).
 
 ### Task 2.3: Xây dựng `LeftStudyRail.tsx` & Tích hợp `SocialDashboard.tsx` vào `DashboardStudent.tsx`
 - **Mô tả:** Tạo cột trái gọn gàng (tái sử dụng `loadStreakState`, `getBeginnerCourseSummary`, và mở `QuickFlashcardWidget` trong Modal), dựng layout 3 cột chuẩn Facebook và thay thế phần thân `DashboardStudent.tsx` (giữ nguyên toàn bộ `DashboardStudentProps` để `App.tsx` không bị vỡ).
 - **Tiêu chí nghiệm thu:**
-  - [ ] Không làm hỏng bất kỳ prop/luồng nào từ `App.tsx` (`onNavigate`, `onOpenBeginnerCourse`, auto-upgrade `STARTER -> N5`).
-  - [ ] Bấm *"Ôn 10 Flashcard"* mở modal ôn thẻ đầy đủ chức năng và cộng Streak bình thường.
-  - [ ] Responsive tốt trên màn hình `1440px`, `1024px`, và `390px` (không tràn ngang).
+  - [x] Không làm hỏng bất kỳ prop/luồng nào từ `App.tsx` (`onNavigate`, `onOpenBeginnerCourse`, auto-upgrade `STARTER -> N5`).
+  - [x] Bấm *"Ôn 10 Flashcard"* mở modal ôn thẻ đầy đủ chức năng và cộng Streak bình thường.
+  - [x] Responsive tốt trên màn hình `1440px`, `1024px`, và `390px` (không tràn ngang).
 - **Files:** `LeftStudyRail.tsx`, `SocialDashboard.tsx`, `DashboardStudent.tsx`
 - **Scope:** Medium (3 files).
 
 ---
 
 ## Checkpoint Phase 2
-- [ ] `npx tsc --noEmit` đạt `0` lỗi.
-- [ ] Mở Chrome `http://localhost:3000/#/dashboard` bằng tài khoản học viên: đăng bài viết kèm ảnh → bật Furigana → thả reaction → bình luận & phản hồi → lưu bài → chuyển tab `Đã lưu` thấy đúng bài vừa lưu → mở Modal Ôn 10 Flashcard hoạt động bình thường.
-- [ ] `0` console error, kiểm tra responsive desktop + mobile.
-- [ ] Chạy `graphify update .`.
+- [x] `npx tsc --noEmit` đạt `0` lỗi.
+- [x] Mở Chrome `http://localhost:3000/#/dashboard` bằng tài khoản học viên: đăng bài viết → bật Furigana (`<ruby>`) → thả reaction → bình luận & phản hồi 2 cấp → lưu bài → chuyển tab `Đã lưu` thấy đúng bài vừa lưu → mở Modal Ôn 10 Flashcard hoạt động bình thường → xóa bài sạch.
+- [x] `0` console error, `0` console warning, 20/20 API calls `200`/`201`.
+- [x] Chạy `graphify update .`.

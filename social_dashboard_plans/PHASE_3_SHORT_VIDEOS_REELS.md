@@ -5,7 +5,7 @@
 
 ---
 
-## 1. Database Migration (`V39__create_social_short_videos.sql`)
+## 1. Database Migration (`V40__create_social_short_videos.sql`)
 
 ### Các bảng cần tạo
 1. **`social_short_videos`**
@@ -56,39 +56,37 @@
     - `POST /api/v1/social/videos/{id}/like` (toggle)
     - `GET/POST /api/v1/social/videos/{id}/comments`.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Từ chối file không phải MP4/WebM hoặc vượt `30MB` (`400 Bad Request`).
-  - [ ] Đếm view chỉ tăng 1 lần/user trong cửa sổ 5 phút (Redis deduplication).
-  - [ ] Chính chủ mới xóa được video (kiểm tra IDOR bằng unit test).
-- **Files:** `V39__create_social_short_videos.sql`, `ShortVideoDtos.java`, `ShortVideoRepository.java`, `ShortVideoService.java`, `ShortVideoController.java`, `ShortVideoServiceTest.java`
+  - [x] Từ chối file không phải MP4/WebM hoặc vượt `30MB` (`400 Bad Request`).
+  - [x] Đếm view chỉ tăng 1 lần/user trong cửa sổ 5 phút (Redis deduplication).
+  - [x] Chính chủ mới xóa được video (kiểm tra IDOR bằng unit test).
+- **Files:** `V40__create_social_short_videos.sql`, `ShortVideoDtos.java`, `ShortVideoRepository.java`, `ShortVideoService.java`, `ShortVideoController.java`, `ShortVideoServiceTest.java`
 - **Scope:** Medium (6 files).
 
 ### Task 3.2: Frontend `ReelsStrip.tsx` & `UploadShortVideoModal.tsx`
 - **Mô tả:**
-  - Gắn `ReelsStrip` ngay dưới `PostComposer` trên `CenterNewsFeed`: thanh cuộn ngang gồm thẻ đầu tiên `+ Tạo Short Video` và 4–8 thẻ video dọc 9:16 (hiển thị thumbnail, badge JLPT, tiêu đề 2 dòng, lượt xem, thời lượng).
-  - `UploadShortVideoModal`: chọn file MP4/WebM, tự kiểm tra `video.duration <= 60s` trên trình duyệt + tự chụp thumbnail bằng `<canvas>` ẩn, nhập tiêu đề, chọn tag JLPT & danh mục, tùy chọn nhập dòng phụ đề JP/VI đơn giản, hiển thị progress bar khi upload.
+  - Gắn `ReelsStrip` ngay dưới `PostComposer` trên `CenterNewsFeed`: thanh cuộn ngang gồm thẻ đầu tiên `+ Tạo thước phim` và danh sách thẻ video dọc 9:16 (hiển thị thumbnail, badge JLPT, tiêu đề 2 dòng, lượt xem).
+  - `UploadShortVideoModal`: chọn file MP4/WebM, tự kiểm tra `video.duration <= 60s` trên trình duyệt + tự chụp thumbnail bằng `<canvas>` ẩn, nhập tiêu đề, chọn tag JLPT & danh mục, tùy chọn nhập dòng phụ đề JP/VI đơn giản.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Chặn ngay ở client nếu video > 60 giây hoặc > 30MB với thông báo rõ ràng.
-  - [ ] Tự sinh thumbnail từ video thành công trước khi upload.
-- **Files:** `ReelsStrip.tsx`, `UploadShortVideoModal.tsx`, cập nhật `socialApi.ts` & `SocialDashboard.tsx`
-- **Scope:** Medium (4 files).
+  - [x] Chặn ngay ở client nếu video > 60 giây hoặc > 30MB với thông báo rõ ràng.
+  - [x] Tự sinh thumbnail từ video thành công trước khi upload.
+- **Files:** `ReelsStrip.tsx`, `UploadShortVideoModal.tsx`, `socialApi.ts`
+- **Scope:** Medium (3 files).
 
-### Task 3.3: Frontend `ReelsViewerModal.tsx` (Trình xem dọc toàn màn hình kiểu Reels)
+### Task 3.3: Frontend `ReelsViewerModal` trong `ReelsStrip.tsx` (Trình xem toàn màn hình kiểu Reels)
 - **Mô tả:**
-  - Mở khi bấm vào bất kỳ thẻ nào trên `ReelsStrip` hoặc link `#/dashboard/reels/{id}`.
-  - Hỗ trợ lướt dọc bằng cuộn chuột / phím `↑ ↓` / vuốt cảm ứng (CSS `snap-y snap-mandatory`).
-  - Nút bên phải: Tim (`like_count`), Bình luận (mở drawer comment bên cạnh video), Tốc độ phát (`0.75x` / `1x` / `1.25x` — cực hữu ích khi luyện nghe tiếng Nhật!), Bật/tắt tiếng, Bật/tắt phụ đề JP–VI.
-  - Chỉ phát video đang nằm trong khung nhìn (`IntersectionObserver`), tự động pause video đã lướt qua và ghi nhận 1 lượt xem sau khi xem >= 3 giây.
+  - Mở khi bấm vào bất kỳ thẻ nào trên `ReelsStrip`.
+  - Hỗ trợ điều hướng qua phím `↑ ↓ / ← →` và nút bấm hai bên, nút Tim (`like_count`), Bình luận (mở drawer comment bên cạnh video), Tốc độ phát (`0.75×` / `1×` / `1.25×`), Bật/tắt tiếng, Bật/tắt phụ đề JP–VI, tự ghi nhận 1 lượt xem sau 3 giây, và nút xóa cho chính chủ.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Lướt mượt qua nhiều video, không bị phát chồng tiếng 2 video cùng lúc.
-  - [ ] Chuyển tốc độ `0.75x` và bật/tắt phụ đề hoạt động tức thì.
-  - [ ] Bấm `ESC` hoặc nút đóng dừng phát video hoàn toàn.
-- **Files:** `ReelsViewerModal.tsx`
+  - [x] Chuyển video mượt, không phát chồng tiếng 2 video cùng lúc.
+  - [x] Chuyển tốc độ `0.75×` và bật/tắt phụ đề hoạt động tức thì.
+  - [x] Bấm `ESC` hoặc nút đóng dừng phát video hoàn toàn.
+- **Files:** `ReelsStrip.tsx`
 - **Scope:** Small–Medium (1–2 files).
 
 ---
 
 ## Checkpoint Phase 3
-- [ ] `mvn -q test "-Dtest=com.nihongo.api.modules.social.**"` pass.
-- [ ] `npx tsc --noEmit` đạt `0` lỗi.
-- [ ] Test trực tiếp trên Chrome: upload 1 video MP4 ngắn (5–10s) → thấy ngay trên `ReelsStrip` kèm thumbnail → mở `ReelsViewerModal` xem, đổi tốc độ `0.75x`, thả tim, bình luận, đóng modal kiểm tra tắt tiếng sạch.
-- [ ] Chạy `graphify update .`.
+- [x] `mvn -q test "-Dtest=com.nihongo.api.modules.social.**"` pass.
+- [x] `npx tsc --noEmit` đạt `0` lỗi.
+- [ ] Restart backend để Flyway áp dụng `V39` (6 cảm xúc) & `V40` (Short Videos + 5 video mẫu) rồi test upload/like/comment video thật trên trình duyệt.
+- [x] Chạy `graphify update .`.

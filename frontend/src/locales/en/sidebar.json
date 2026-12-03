@@ -1,7 +1,7 @@
 {
   "brand": "NipponMaster",
   "modules": {
-    "dashboard": "Dashboard",
+    "dashboard": "News Feed",
     "beginner": "Starter Course",
     "kanji": "Kanji Hub",
     "grammar": "Grammar",

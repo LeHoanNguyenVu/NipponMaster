@@ -91,6 +91,22 @@ export const clearUserLocalProgress = () => {
 
 const getStoredToken = () => localStorage.getItem('token') || sessionStorage.getItem('token');
 
+export function resolveUserAvatar(user?: Pick<User, 'id' | 'email' | 'avatarUrl'> | null): string | null {
+  if (!user) return null;
+  if (user.avatarUrl) return user.avatarUrl;
+  try {
+    if (user.email) {
+      const byEmail = localStorage.getItem(`user_avatar_${user.email}`);
+      if (byEmail) return byEmail;
+    }
+    if (user.id) {
+      const byId = localStorage.getItem(`user_avatar_${user.id}`);
+      if (byId) return byId;
+    }
+  } catch {}
+  return null;
+}
+
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   token: getStoredToken(),

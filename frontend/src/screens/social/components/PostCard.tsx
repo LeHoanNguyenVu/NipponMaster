@@ -1,0 +1,502 @@
+import { useState } from 'react';
+import {
+  Bookmark,
+  Globe,
+  Loader2,
+  MessageCircle,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  ThumbsUp,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import type { PostVisibility, ReactionType, SocialAuthor, SocialPost } from '../../../api/socialApi';
+import { useSocialStore } from '../../../store/useSocialStore';
+import { formatRelativeTime } from '../../reading/components/NewspaperVisual';
+import CommentSection from './CommentSection';
+import ImageLightboxModal from './ImageLightboxModal';
+
+interface PostCardProps {
+  post: SocialPost;
+  onClickTag?: (type: 'jlpt' | 'topic', value: string) => void;
+  onClickAuthor?: (author: SocialAuthor) => void;
+}
+
+const TOPIC_LABELS: Record<string, string> = {
+  QA: '#HỏiĐáp',
+  TIP: '#MẹoHọc',
+  STUDY_LOG: '#NhậtKýJP',
+  CULTURE: '#VănHóa',
+  MILESTONE: '#ThànhTích',
+};
+
+const REACTION_ORDER: ReactionType[] = ['LIKE', 'LOVE', 'HAHA', 'SAD', 'WOW', 'ANGRY'];
+
+const REACTION_META: Record<
+  ReactionType,
+  { label: string; emoji: string; colorCls: string }
+> = {
+  LIKE: { label: 'Thích', emoji: '👍', colorCls: 'text-sky-600 font-bold' },
+  LOVE: { label: 'Yêu thích', emoji: '❤️', colorCls: 'text-rose-600 font-bold' },
+  HAHA: { label: 'Haha', emoji: '😂', colorCls: 'text-amber-600 font-bold' },
+  SAD: { label: 'Buồn', emoji: '😢', colorCls: 'text-amber-600 font-bold' },
+  WOW: { label: 'Wow', emoji: '😮', colorCls: 'text-amber-600 font-bold' },
+  ANGRY: { label: 'Phẫn nộ', emoji: '😡', colorCls: 'text-orange-600 font-bold' },
+};
+
+function hasKanji(text: string): boolean {
+  return /[\u4E00-\u9FAF\u3400-\u4DBF]/.test(text);
+}
+
+export default function PostCard({ post, onClickTag, onClickAuthor }: PostCardProps) {
+  const { reactToPost, toggleSavePost, updatePost, deletePost, loadFurigana, furiganaByPost } =
+    useSocialStore();
+
+  const [showComments, setShowComments] = useState(false);
+  const [showReactionPicker, setShowReactionPicker] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+
+  // Furigana toggle
+  const [showFurigana, setShowFurigana] = useState(false);
+  const [loadingFurigana, setLoadingFurigana] = useState(false);
+
+  // Inline edit
+  const [isEditing, setIsEditing] = useState(false);
+  const [editContent, setEditContent] = useState(post.content);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const canShowFurigana = hasKanji(post.content);
+  const furiganaLines = furiganaByPost[post.id];
+
+  const handleToggleFurigana = async () => {
+    if (showFurigana) {
+      setShowFurigana(false);
+      return;
+    }
+    if (!furiganaLines) {
+      setLoadingFurigana(true);
+      try {
+        await loadFurigana(post.id);
+      } catch {
+        setLoadingFurigana(false);
+        return;
+      }
+      setLoadingFurigana(false);
+    }
+    setShowFurigana(true);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editContent.trim() || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      await updatePost(post.id, {
+        content: editContent.trim(),
+        jlptTag: post.jlptTag ?? null,
+        topicTag: post.topicTag ?? null,
+        visibility: (post.visibility as PostVisibility) || 'PUBLIC',
+      });
+      setIsEditing(false);
+      setShowFurigana(false);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    setShowMenu(false);
+    if (!window.confirm('Bạn có chắc muốn xóa bài viết này?')) return;
+    await deletePost(post.id);
+  };
+
+  const activeReaction = post.myReaction ? REACTION_META[post.myReaction] : null;
+  const authorInitial = (post.author.fullName || 'U').trim()[0]?.toUpperCase() || 'U';
+  const activeReactionTypes = REACTION_ORDER.filter(
+    (k) => (post.reactionCounts?.[k] || 0) > 0
+  );
+
+  return (
+    <article
+      className="bg-surface-container-lowest border border-outline-variant/70 shadow-flat-sm"
+      style={{ borderRadius: '2px' }}
+    >
+      {/* Pinned banner */}
+      {post.pinned && (
+        <div className="px-4 py-1.5 bg-primary/8 border-b border-primary/15 flex items-center gap-1.5 text-[11px] font-bold text-primary">
+          <Pin size={12} />
+          <span>Ghim từ NipponMaster</span>
+        </div>
+      )}
+
+      {/* Header */}
+      <div className="px-4 pt-3.5 pb-2 flex items-start justify-between gap-3">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => onClickAuthor?.(post.author)}
+            className="shrink-0 cursor-pointer hover:opacity-90 transition-opacity"
+            title={`Xem trang cá nhân ${post.author.fullName}`}
+          >
+            {post.author.avatarUrl ? (
+              <img
+                src={post.author.avatarUrl}
+                alt={post.author.fullName}
+                className="w-10 h-10 object-cover border border-outline-variant/60"
+                style={{ borderRadius: '2px' }}
+              />
+            ) : (
+              <div
+                className="w-10 h-10 bg-primary/15 text-primary font-bold flex items-center justify-center font-serif text-sm border border-primary/25"
+                style={{ borderRadius: '2px' }}
+              >
+                {authorInitial}
+              </div>
+            )}
+          </button>
+
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => onClickAuthor?.(post.author)}
+                className="text-sm font-bold text-on-surface hover:text-primary hover:underline leading-tight cursor-pointer text-left"
+              >
+                {post.author.fullName}
+              </button>
+              {post.author.role === 'TEACHER' && (
+                <span className="px-1.5 py-0.5 text-[10px] font-bold bg-amber-500/15 text-amber-800 border border-amber-500/30">
+                  Sensei
+                </span>
+              )}
+              {post.author.role === 'ADMIN' && (
+                <span className="px-1.5 py-0.5 text-[10px] font-bold bg-primary/12 text-primary border border-primary/25">
+                  Admin
+                </span>
+              )}
+              {post.author.jlptLevel && post.author.role !== 'ADMIN' && (
+                <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-surface-container text-on-surface-variant border border-outline-variant/50">
+                  {post.author.jlptLevel}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 text-[11px] text-outline mt-0.5 flex-wrap">
+              <span>{formatRelativeTime(post.createdAt, 'vi')}</span>
+              <span>·</span>
+              <span className="inline-flex items-center gap-0.5" title={post.visibility === 'FRIENDS' ? 'Chỉ bạn bè' : 'Công khai'}>
+                {post.visibility === 'FRIENDS' ? <Users size={11} /> : <Globe size={11} />}
+              </span>
+              {post.jlptTag && (
+                <button
+                  type="button"
+                  onClick={() => onClickTag?.('jlpt', post.jlptTag!)}
+                  className="px-1.5 py-0.2 bg-primary/10 text-primary font-mono font-bold text-[10px] hover:bg-primary/20 cursor-pointer"
+                >
+                  #{post.jlptTag}
+                </button>
+              )}
+              {post.topicTag && (
+                <button
+                  type="button"
+                  onClick={() => onClickTag?.('topic', post.topicTag!)}
+                  className="px-1.5 py-0.2 bg-surface-container text-on-surface-variant font-semibold text-[10px] hover:text-primary cursor-pointer"
+                >
+                  {TOPIC_LABELS[post.topicTag] || `#${post.topicTag}`}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Right actions: Furigana + Menu */}
+        <div className="flex items-center gap-1 shrink-0 relative">
+          {canShowFurigana && !isEditing && (
+            <button
+              type="button"
+              onClick={handleToggleFurigana}
+              disabled={loadingFurigana}
+              title="Bật/tắt phiên âm Hiragana (Furigana) cho chữ Kanji"
+              className={`px-2 py-1 text-[11px] font-bold border transition-colors cursor-pointer inline-flex items-center gap-1 ${
+                showFurigana
+                  ? 'bg-primary text-on-primary border-primary'
+                  : 'bg-surface-container-low text-on-surface-variant border-outline-variant/60 hover:border-primary hover:text-primary'
+              }`}
+              style={{ borderRadius: '2px' }}
+            >
+              {loadingFurigana ? <Loader2 size={12} className="animate-spin" /> : <span className="font-jp">あ</span>}
+              <span className="hidden sm:inline">Furigana</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowMenu((v) => !v)}
+            aria-label="Tùy chọn bài viết"
+            className="p-1.5 text-outline hover:text-on-surface hover:bg-surface-container cursor-pointer"
+            style={{ borderRadius: '2px' }}
+          >
+            <MoreHorizontal size={16} />
+          </button>
+
+          {showMenu && (
+            <div
+              className="absolute right-0 top-8 z-30 w-44 bg-surface-container-lowest border border-outline-variant shadow-lg py-1 text-xs"
+              style={{ borderRadius: '2px' }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMenu(false);
+                  toggleSavePost(post.id);
+                }}
+                className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-surface-container text-on-surface cursor-pointer"
+              >
+                <Bookmark size={13} />
+                <span>{post.saved ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}</span>
+              </button>
+              {post.owner && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMenu(false);
+                      setEditContent(post.content);
+                      setIsEditing(true);
+                    }}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-surface-container text-on-surface cursor-pointer"
+                  >
+                    <Pencil size={13} />
+                    <span>Chỉnh sửa</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDelete}
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-rose-500/10 text-rose-600 cursor-pointer"
+                  >
+                    <Trash2 size={13} />
+                    <span>Xóa bài viết</span>
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Content / Inline Edit */}
+      <div className="px-4 pb-3">
+        {isEditing ? (
+          <div className="space-y-2">
+            <textarea
+              value={editContent}
+              onChange={(e) => setEditContent(e.target.value)}
+              rows={4}
+              maxLength={3000}
+              className="w-full bg-surface-container-low border border-outline-variant p-2.5 text-sm text-on-surface focus:outline-none focus:border-primary"
+              style={{ borderRadius: '2px' }}
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsEditing(false)}
+                className="px-3 py-1 text-xs font-semibold text-on-surface-variant hover:bg-surface-container cursor-pointer"
+                style={{ borderRadius: '2px' }}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEdit}
+                disabled={savingEdit || !editContent.trim()}
+                className="px-3 py-1 bg-primary text-on-primary text-xs font-bold hover:opacity-95 disabled:opacity-45 cursor-pointer"
+                style={{ borderRadius: '2px' }}
+              >
+                {savingEdit ? 'Đang lưu...' : 'Lưu thay đổi'}
+              </button>
+            </div>
+          </div>
+        ) : showFurigana && furiganaLines ? (
+          <div className="text-sm text-on-surface leading-[2.1] space-y-1 font-jp break-words">
+            {furiganaLines.map((line, lineIdx) => (
+              <p key={lineIdx} className="min-h-[1rem]">
+                {line.map((tk, tkIdx) =>
+                  tk.r ? (
+                    <ruby key={tkIdx} className="mx-[1px]">
+                      {tk.s}
+                      <rt className="text-[10px] text-primary font-normal select-none">{tk.r}</rt>
+                    </ruby>
+                  ) : (
+                    <span key={tkIdx}>{tk.s}</span>
+                  )
+                )}
+              </p>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-on-surface whitespace-pre-wrap break-words leading-relaxed">
+            {post.content}
+          </p>
+        )}
+      </div>
+
+      {/* Media Grid (1 ảnh hiển thị trọn khung chuẩn Facebook không cắt đầu; 2-4 ảnh dạng lưới đều) */}
+      {post.mediaUrls.length > 0 && (
+        post.mediaUrls.length === 1 ? (
+          <div className="px-4 pb-3">
+            <button
+              type="button"
+              onClick={() => setLightboxIdx(0)}
+              className="w-full overflow-hidden border border-outline-variant/50 bg-surface-container/70 flex items-center justify-center cursor-pointer group"
+              style={{ borderRadius: '2px' }}
+            >
+              <img
+                src={post.mediaUrls[0].url}
+                alt={post.mediaUrls[0].alt || 'Ảnh bài viết'}
+                loading="lazy"
+                className="w-full max-h-[520px] object-contain transition-transform duration-300 group-hover:scale-[1.01]"
+              />
+            </button>
+          </div>
+        ) : (
+          <div className="px-4 pb-3 grid grid-cols-2 gap-1.5">
+            {post.mediaUrls.map((img, idx) => (
+              <button
+                key={img.url + idx}
+                type="button"
+                onClick={() => setLightboxIdx(idx)}
+                className={`overflow-hidden border border-outline-variant/50 bg-surface-container cursor-pointer group ${
+                  post.mediaUrls.length === 3 && idx === 0 ? 'col-span-2 aspect-[16/9]' : 'aspect-[4/3]'
+                }`}
+                style={{ borderRadius: '2px' }}
+              >
+                <img
+                  src={img.url}
+                  alt={img.alt || `Ảnh ${idx + 1}`}
+                  loading="lazy"
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                />
+              </button>
+            ))}
+          </div>
+        )
+      )}
+
+      {/* Stats Summary Row */}
+      {(post.reactionCount > 0 || post.commentCount > 0) && (
+        <div className="px-4 py-1.5 flex items-center justify-between text-xs text-outline border-t border-outline-variant/30">
+          <div className="flex items-center gap-1.5">
+            {post.reactionCount > 0 && (
+              <>
+                <span className="inline-flex items-center -space-x-0.5 text-sm">
+                  {activeReactionTypes.map((t) => (
+                    <span key={t}>{REACTION_META[t]?.emoji}</span>
+                  ))}
+                </span>
+                <span className="font-mono text-on-surface-variant">{post.reactionCount}</span>
+              </>
+            )}
+          </div>
+          {post.commentCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowComments((v) => !v)}
+              className="hover:underline cursor-pointer"
+            >
+              {post.commentCount} bình luận
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Action Bar (Icon-only floating Reaction pill kiểu Facebook + Comment + Save) */}
+      <div className="px-2 py-1 border-t border-outline-variant/40 grid grid-cols-3 gap-1 relative">
+        <div
+          className="relative"
+          onMouseEnter={() => setShowReactionPicker(true)}
+          onMouseLeave={() => setShowReactionPicker(false)}
+        >
+          {showReactionPicker && (
+            <div className="absolute bottom-full left-0 pb-2 z-40">
+              <div
+                className="flex items-center gap-1 px-2 py-1.5 rounded-full bg-surface-container-lowest border border-outline-variant/80 w-max whitespace-nowrap"
+                style={{ boxShadow: '0 6px 20px rgba(0, 0, 0, 0.16)' }}
+              >
+                {REACTION_ORDER.map((type) => (
+                  <button
+                    key={type}
+                    type="button"
+                    onClick={() => {
+                      setShowReactionPicker(false);
+                      reactToPost(post.id, type);
+                    }}
+                    title={REACTION_META[type].label}
+                    aria-label={REACTION_META[type].label}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center text-xl leading-none transition-transform duration-150 hover:scale-125 cursor-pointer ${
+                      post.myReaction === type
+                        ? 'bg-primary/15 ring-2 ring-primary/40'
+                        : 'hover:bg-surface-container'
+                    }`}
+                  >
+                    {REACTION_META[type].emoji}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => reactToPost(post.id, post.myReaction || 'LIKE')}
+            className={`w-full py-2 flex items-center justify-center gap-1.5 text-xs hover:bg-surface-container transition-colors cursor-pointer ${
+              activeReaction ? activeReaction.colorCls : 'text-on-surface-variant font-semibold'
+            }`}
+            style={{ borderRadius: '2px' }}
+          >
+            {activeReaction ? (
+              <span className="text-sm leading-none">{activeReaction.emoji}</span>
+            ) : (
+              <ThumbsUp size={15} />
+            )}
+            <span>{activeReaction ? activeReaction.label : 'Thích'}</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowComments((v) => !v)}
+          className={`w-full py-2 flex items-center justify-center gap-1.5 text-xs font-semibold hover:bg-surface-container transition-colors cursor-pointer ${
+            showComments ? 'text-primary' : 'text-on-surface-variant'
+          }`}
+          style={{ borderRadius: '2px' }}
+        >
+          <MessageCircle size={15} />
+          <span>Bình luận</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleSavePost(post.id)}
+          className={`w-full py-2 flex items-center justify-center gap-1.5 text-xs font-semibold hover:bg-surface-container transition-colors cursor-pointer ${
+            post.saved ? 'text-primary' : 'text-on-surface-variant'
+          }`}
+          style={{ borderRadius: '2px' }}
+        >
+          <Bookmark size={15} className={post.saved ? 'fill-current' : ''} />
+          <span>{post.saved ? 'Đã lưu' : 'Lưu bài'}</span>
+        </button>
+      </div>
+
+      {showComments && <CommentSection postId={post.id} />}
+
+      {lightboxIdx !== null && (
+        <ImageLightboxModal
+          images={post.mediaUrls}
+          index={lightboxIdx}
+          onChangeIndex={setLightboxIdx}
+          onClose={() => setLightboxIdx(null)}
+        />
+      )}
+    </article>
+  );
+}
