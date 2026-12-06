@@ -2,9 +2,7 @@ package com.nihongo.api.modules.social.chat;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.storage.StorageService;
-import com.nihongo.api.modules.social.chat.SocialChatDtos.ChatConversationDto;
-import com.nihongo.api.modules.social.chat.SocialChatDtos.ChatMessageDto;
-import com.nihongo.api.modules.social.chat.SocialChatDtos.UploadedChatMediaDto;
+import com.nihongo.api.modules.social.chat.SocialChatDtos.*;
 import com.nihongo.api.modules.social.common.CursorPageDto;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits.DetectedMedia;
@@ -18,15 +16,15 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.net.URI;
-import java.util.List;
-import java.util.Locale;
-import java.util.Set;
+import java.util.*;
 
 @Service
 @RequiredArgsConstructor
 public class SocialChatService {
 
     public static final int MAX_MESSAGE_LENGTH = 1000;
+    public static final int MAX_ROOM_NAME_LENGTH = 100;
+    public static final int MAX_ROOM_MEMBERS = 30;
     private static final Set<String> VALID_MEDIA_TYPES = Set.of("IMAGE", "VIDEO");
 
     private final SocialChatRepository repository;
@@ -41,6 +39,8 @@ public class SocialChatService {
 
     @Value("${social.video.bucket:social-videos}")
     private String videoBucket = "social-videos";
+
+    // --- 1-1 Direct Messages ---
 
     @Transactional(readOnly = true)
     public List<ChatConversationDto> listConversations(Long userId) {
@@ -69,28 +69,121 @@ public class SocialChatService {
             String rawMediaUrl
     ) {
         requireAcceptedFriend(senderId, friendId);
-        String content = rawContent == null ? "" : rawContent.trim();
-        if (content.length() > MAX_MESSAGE_LENGTH) {
-            throw new BusinessException("Tin nhắn không được vượt quá " + MAX_MESSAGE_LENGTH + " ký tự");
-        }
+        NormalizedMessage msg = validateMessagePayload(rawContent, rawMediaType, rawMediaUrl);
+        return repository.insertMessage(senderId, friendId, msg.content(), msg.mediaType(), msg.mediaUrl());
+    }
 
-        String mediaType = null;
-        String mediaUrl = null;
-        if (rawMediaUrl != null && !rawMediaUrl.isBlank()) {
-            mediaUrl = validateSupabaseMediaUrl(rawMediaUrl);
-            mediaType = (rawMediaType == null || rawMediaType.isBlank())
-                    ? "IMAGE"
-                    : rawMediaType.trim().toUpperCase(Locale.ROOT);
-            if (!VALID_MEDIA_TYPES.contains(mediaType)) {
-                throw new BusinessException("Định dạng media không hợp lệ (chỉ hỗ trợ IMAGE hoặc VIDEO)");
+    @Transactional
+    public void markRead(Long readerId, Long friendId) {
+        requireAcceptedFriend(readerId, friendId);
+        repository.markRead(readerId, friendId);
+    }
+
+    // --- Multi-User Group Chat Rooms ---
+
+    @Transactional(readOnly = true)
+    public List<ChatRoomDto> listRooms(Long userId) {
+        List<ChatRoomDto> rooms = repository.findRoomsForUser(userId);
+        if (rooms.isEmpty()) return rooms;
+        Set<Long> allMemberIds = new HashSet<>();
+        for (ChatRoomDto r : rooms) {
+            for (ChatRoomMemberDto m : r.getMembers()) {
+                allMemberIds.add(m.getId());
+            }
+        }
+        Set<Long> onlineIds = presenceService.getOnlineUserIds(new ArrayList<>(allMemberIds));
+        for (ChatRoomDto r : rooms) {
+            for (ChatRoomMemberDto m : r.getMembers()) {
+                m.setOnline(onlineIds.contains(m.getId()));
+            }
+        }
+        return rooms;
+    }
+
+    @Transactional
+    public ChatRoomDto createRoom(Long creatorId, CreateChatRoomRequest req) {
+        if (req == null || req.getName() == null || req.getName().trim().isEmpty()) {
+            throw new BusinessException("Tên nhóm chat không được để trống");
+        }
+        String name = req.getName().trim();
+        if (name.length() > MAX_ROOM_NAME_LENGTH) {
+            throw new BusinessException("Tên nhóm chat tối đa " + MAX_ROOM_NAME_LENGTH + " ký tự");
+        }
+        List<Long> rawIds = req.getMemberIds() == null ? List.of() : req.getMemberIds();
+        LinkedHashSet<Long> distinctFriends = new LinkedHashSet<>();
+        for (Long id : rawIds) {
+            if (id != null && !id.equals(creatorId)) {
+                distinctFriends.add(id);
+            }
+        }
+        if (distinctFriends.isEmpty()) {
+            throw new BusinessException("Vui lòng chọn ít nhất 1 người bạn để tạo nhóm chat");
+        }
+        if (distinctFriends.size() >= MAX_ROOM_MEMBERS) {
+            throw new BusinessException("Mỗi nhóm chat tối đa " + MAX_ROOM_MEMBERS + " thành viên");
+        }
+        for (Long fid : distinctFriends) {
+            if (!repository.areAcceptedFriends(creatorId, fid)) {
+                throw new AccessDeniedException("Chỉ có thể thêm người đã kết bạn vào nhóm chat");
             }
         }
 
-        if (content.isEmpty() && mediaUrl == null) {
-            throw new BusinessException("Nội dung tin nhắn không được để trống");
-        }
-        return repository.insertMessage(senderId, friendId, content, mediaType, mediaUrl);
+        Long roomId = repository.insertRoom(name, creatorId, new ArrayList<>(distinctFriends));
+        return listRooms(creatorId).stream()
+                .filter(r -> r.getId().equals(roomId))
+                .findFirst()
+                .orElseThrow();
     }
+
+    @Transactional
+    public ChatRoomDto addMemberToRoom(Long roomId, Long actorId, Long targetUserId) {
+        requireRoomMember(roomId, actorId);
+        if (targetUserId == null || actorId.equals(targetUserId)) {
+            throw new BusinessException("Thành viên không hợp lệ");
+        }
+        if (!repository.areAcceptedFriends(actorId, targetUserId)) {
+            throw new AccessDeniedException("Chỉ có thể thêm người đã kết bạn vào nhóm chat");
+        }
+        repository.addRoomMember(roomId, targetUserId);
+        return listRooms(actorId).stream()
+                .filter(r -> r.getId().equals(roomId))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    @Transactional
+    public void leaveRoom(Long roomId, Long userId) {
+        requireRoomMember(roomId, userId);
+        repository.removeRoomMember(roomId, userId);
+    }
+
+    @Transactional(readOnly = true)
+    public CursorPageDto<ChatMessageDto> listRoomMessages(Long userId, Long roomId, Long cursor, Integer limit) {
+        requireRoomMember(roomId, userId);
+        int safeLimit = (limit == null || limit <= 0) ? 30 : Math.min(limit, 50);
+        return repository.findRoomMessages(userId, roomId, cursor, safeLimit);
+    }
+
+    @Transactional
+    public ChatMessageDto sendRoomMessage(
+            Long senderId,
+            Long roomId,
+            String rawContent,
+            String rawMediaType,
+            String rawMediaUrl
+    ) {
+        requireRoomMember(roomId, senderId);
+        NormalizedMessage msg = validateMessagePayload(rawContent, rawMediaType, rawMediaUrl);
+        return repository.insertRoomMessage(roomId, senderId, msg.content(), msg.mediaType(), msg.mediaUrl());
+    }
+
+    @Transactional
+    public void markRoomRead(Long roomId, Long userId) {
+        requireRoomMember(roomId, userId);
+        repository.markRoomRead(roomId, userId);
+    }
+
+    // --- Shared Media Upload (1-1 & Group Chat) ---
 
     public UploadedChatMediaDto uploadChatMedia(Long userId, MultipartFile file) {
         if (file == null || file.isEmpty()) {
@@ -113,7 +206,6 @@ public class SocialChatService {
                 String url = storageService.uploadPublicFile(videoBucket, path, bytes, detected.contentType());
                 return new UploadedChatMediaDto(url, "VIDEO", detected.contentType(), bytes.length);
             }
-            // Mặc định kiểm tra magic bytes ảnh trước; nếu không phải ảnh thì thử magic bytes video
             try {
                 DetectedMedia detected = SocialSecurityLimits.detectValidImage(bytes);
                 String path = SocialSecurityLimits.buildSafeStoragePath("chat", userId, detected.extension());
@@ -130,10 +222,29 @@ public class SocialChatService {
         }
     }
 
-    @Transactional
-    public void markRead(Long readerId, Long friendId) {
-        requireAcceptedFriend(readerId, friendId);
-        repository.markRead(readerId, friendId);
+    private record NormalizedMessage(String content, String mediaType, String mediaUrl) {
+    }
+
+    private NormalizedMessage validateMessagePayload(String rawContent, String rawMediaType, String rawMediaUrl) {
+        String content = rawContent == null ? "" : rawContent.trim();
+        if (content.length() > MAX_MESSAGE_LENGTH) {
+            throw new BusinessException("Tin nhắn không được vượt quá " + MAX_MESSAGE_LENGTH + " ký tự");
+        }
+        String mediaType = null;
+        String mediaUrl = null;
+        if (rawMediaUrl != null && !rawMediaUrl.isBlank()) {
+            mediaUrl = validateSupabaseMediaUrl(rawMediaUrl);
+            mediaType = (rawMediaType == null || rawMediaType.isBlank())
+                    ? "IMAGE"
+                    : rawMediaType.trim().toUpperCase(Locale.ROOT);
+            if (!VALID_MEDIA_TYPES.contains(mediaType)) {
+                throw new BusinessException("Định dạng media không hợp lệ (chỉ hỗ trợ IMAGE hoặc VIDEO)");
+            }
+        }
+        if (content.isEmpty() && mediaUrl == null) {
+            throw new BusinessException("Nội dung tin nhắn không được để trống");
+        }
+        return new NormalizedMessage(content, mediaType, mediaUrl);
     }
 
     private void requireAcceptedFriend(Long userId, Long friendId) {
@@ -142,6 +253,12 @@ public class SocialChatService {
         }
         if (!repository.areAcceptedFriends(userId, friendId)) {
             throw new AccessDeniedException("Chỉ có thể nhắn tin với người đã kết bạn");
+        }
+    }
+
+    private void requireRoomMember(Long roomId, Long userId) {
+        if (roomId == null || !repository.isRoomMember(roomId, userId)) {
+            throw new AccessDeniedException("Bạn không phải là thành viên của nhóm chat này");
         }
     }
 

@@ -84,13 +84,37 @@ export interface SocialNotificationItem {
 export interface ChatMessage {
   id: number;
   senderId: number;
-  receiverId: number;
+  senderName?: string | null;
+  senderAvatarUrl?: string | null;
+  receiverId?: number | null;
+  roomId?: number | null;
   content: string;
   mediaType?: 'IMAGE' | 'VIDEO' | null;
   mediaUrl?: string | null;
   read: boolean;
   fromMe: boolean;
   createdAt: string;
+}
+
+export interface ChatRoomMember {
+  id: number;
+  fullName: string;
+  avatarUrl?: string | null;
+  jlptLevel?: string | null;
+  role: string;
+  online: boolean;
+}
+
+export interface ChatRoom {
+  id: number;
+  name: string;
+  creatorId: number;
+  memberCount: number;
+  members: ChatRoomMember[];
+  lastMessage?: string | null;
+  lastSenderName?: string | null;
+  lastMessageAt?: string | null;
+  unreadCount: number;
 }
 
 export interface UploadedChatMedia {
@@ -679,5 +703,59 @@ export const socialApi = {
 
   async markChatRead(friendId: number): Promise<void> {
     await axiosClient.put(`/social/chat/messages/${friendId}/read`);
+  },
+
+  // --- Multi-User Group Chat Rooms ---
+
+  async listChatRooms(): Promise<ChatRoom[]> {
+    const res = await axiosClient.get('/social/chat/rooms');
+    return unwrap<ChatRoom[]>(res) || [];
+  },
+
+  async createChatRoom(payload: { name: string; memberIds: number[] }): Promise<ChatRoom> {
+    const res = await axiosClient.post('/social/chat/rooms', payload);
+    return unwrap<ChatRoom>(res);
+  },
+
+  async addChatRoomMember(roomId: number, userId: number): Promise<ChatRoom> {
+    const res = await axiosClient.post(`/social/chat/rooms/${roomId}/members`, { userId });
+    return unwrap<ChatRoom>(res);
+  },
+
+  async leaveChatRoom(roomId: number): Promise<void> {
+    await axiosClient.delete(`/social/chat/rooms/${roomId}/leave`);
+  },
+
+  async listRoomMessages(
+    roomId: number,
+    cursor?: number | null,
+    limit = 30
+  ): Promise<CursorPage<ChatMessage>> {
+    const params: Record<string, number> = { limit };
+    if (cursor) params.cursor = cursor;
+    const res = await axiosClient.get(`/social/chat/rooms/${roomId}/messages`, { params });
+    const page = unwrap<CursorPage<ChatMessage>>(res);
+    return {
+      items: page?.items || [],
+      nextCursor: page?.nextCursor ?? null,
+      hasMore: Boolean(page?.hasMore),
+    };
+  },
+
+  async sendRoomMessage(
+    roomId: number,
+    content: string,
+    media?: { mediaType: 'IMAGE' | 'VIDEO'; mediaUrl: string } | null
+  ): Promise<ChatMessage> {
+    const res = await axiosClient.post(`/social/chat/rooms/${roomId}/messages`, {
+      content,
+      mediaType: media?.mediaType ?? null,
+      mediaUrl: media?.mediaUrl ?? null,
+    });
+    return unwrap<ChatMessage>(res);
+  },
+
+  async markRoomRead(roomId: number): Promise<void> {
+    await axiosClient.put(`/social/chat/rooms/${roomId}/read`);
   },
 };

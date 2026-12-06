@@ -15,7 +15,12 @@ import {
 } from 'lucide-react';
 import type { ScreenType } from '../../App';
 import type { ReadingArticleCard } from '../../api/readingApi';
-import { socialApi, type FriendUser, type SocialAuthor } from '../../api/socialApi';
+import {
+  socialApi,
+  type ChatRoom,
+  type FriendUser,
+  type SocialAuthor,
+} from '../../api/socialApi';
 import type { FlashcardItem } from '../../data/flashcardMnemonics';
 import type { StreakState } from '../../utils/streakManager';
 import { useSocialStore } from '../../store/useSocialStore';
@@ -28,7 +33,7 @@ import PostCard from './components/PostCard';
 import RightSocialRail from './components/RightSocialRail';
 import UserProfileView from './components/UserProfileView';
 import { FriendsHubView, GroupsHubView } from './components/FriendsAndGroupsViews';
-import MiniChatDock from './components/MiniChatDock';
+import MiniChatDock, { type ChatTarget } from './components/MiniChatDock';
 
 interface SocialDashboardProps {
   fullName: string;
@@ -87,86 +92,162 @@ export default function SocialDashboard({
   const [showFlashcardModal, setShowFlashcardModal] = useState(false);
   const [friends, setFriends] = useState<FriendUser[]>([]);
   const [incomingRequests, setIncomingRequests] = useState<FriendUser[]>([]);
-  const [openChatFriends, setOpenChatFriends] = useState<FriendUser[]>([]);
-  const [unreadByFriend, setUnreadByFriend] = useState<Record<number, number>>({});
-  const [expandSignalByFriend, setExpandSignalByFriend] = useState<Record<number, number>>({});
-  const prevConvStateRef = useRef<Map<number, { unread: number; lastAt: string | null }>>(new Map());
+  const [chatRooms, setChatRooms] = useState<ChatRoom[]>([]);
+  const [openChats, setOpenChats] = useState<ChatTarget[]>([]);
+  const [unreadByKey, setUnreadByKey] = useState<Record<string, number>>({});
+  const [expandSignalByKey, setExpandSignalByKey] = useState<Record<string, number>>({});
+  const prevChatStateRef = useRef<Map<string, { unread: number; lastAt: string | null }>>(new Map());
   const autoOpenedInitialRef = useRef(false);
 
-  const handleOpenChat = useCallback((friend: FriendUser) => {
-    setOpenChatFriends((prev) => {
-      const exists = prev.find((f) => f.id === friend.id);
+  const openChatTarget = useCallback((target: ChatTarget) => {
+    setOpenChats((prev) => {
+      const exists = prev.find((c) => c.key === target.key);
       if (exists) {
-        return prev.map((f) => (f.id === friend.id ? friend : f));
+        return prev.map((c) => (c.key === target.key ? target : c));
       }
       // Giữ tối đa 2 khung chat song song trên desktop
-      return [friend, ...prev].slice(0, 2);
+      return [target, ...prev].slice(0, 2);
     });
-    setExpandSignalByFriend((prev) => ({ ...prev, [friend.id]: (prev[friend.id] || 0) + 1 }));
+    setExpandSignalByKey((prev) => ({ ...prev, [target.key]: (prev[target.key] || 0) + 1 }));
   }, []);
 
-  const handleCloseChat = useCallback((friendId: number) => {
-    setOpenChatFriends((prev) => prev.filter((f) => f.id !== friendId));
+  const handleOpenChat = useCallback(
+    (friend: FriendUser) => {
+      openChatTarget({ kind: 'DM', key: `dm:${friend.id}`, friend });
+    },
+    [openChatTarget]
+  );
+
+  const handleOpenRoomChat = useCallback(
+    (room: ChatRoom) => {
+      openChatTarget({ kind: 'ROOM', key: `room:${room.id}`, room });
+    },
+    [openChatTarget]
+  );
+
+  const handleCloseChat = useCallback((chatKey: string) => {
+    setOpenChats((prev) => prev.filter((c) => c.key !== chatKey));
   }, []);
 
-  const handleMarkedChatRead = useCallback((friendId: number) => {
-    setUnreadByFriend((prev) => {
-      if (!prev[friendId]) return prev;
+  const handleMarkedChatRead = useCallback((chatKey: string) => {
+    setUnreadByKey((prev) => {
+      if (!prev[chatKey]) return prev;
       const next = { ...prev };
-      delete next[friendId];
+      delete next[chatKey];
       return next;
     });
-    const prevEntry = prevConvStateRef.current.get(friendId);
+    const prevEntry = prevChatStateRef.current.get(chatKey);
     if (prevEntry) {
-      prevConvStateRef.current.set(friendId, { ...prevEntry, unread: 0 });
+      prevChatStateRef.current.set(chatKey, { ...prevEntry, unread: 0 });
     }
   }, []);
 
-  // Poll hội thoại mỗi 5s khi tab đang mở: cập nhật chấm đỏ & tự bật khung chat khi có tin nhắn mới đến
+  const handleCreateChatRoom = useCallback(
+    async (name: string, memberIds: number[]) => {
+      const created = await socialApi.createChatRoom({ name, memberIds });
+      setChatRooms((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      handleOpenRoomChat(created);
+    },
+    [handleOpenRoomChat]
+  );
+
+  const handleRoomUpdated = useCallback((updated: ChatRoom) => {
+    setChatRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    setOpenChats((prev) =>
+      prev.map((c) =>
+        c.kind === 'ROOM' && c.room.id === updated.id
+          ? { kind: 'ROOM', key: `room:${updated.id}`, room: updated }
+          : c
+      )
+    );
+  }, []);
+
+  const handleRoomLeft = useCallback((roomId: number) => {
+    const key = `room:${roomId}`;
+    setChatRooms((prev) => prev.filter((r) => r.id !== roomId));
+    setOpenChats((prev) => prev.filter((c) => c.key !== key));
+    setUnreadByKey((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
+
+  // Poll cả hội thoại 1-1 lẫn nhóm chat mỗi 4s: cập nhật chấm đỏ & tự bật khung chat khi có tin mới đến
   const pollConversations = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     try {
-      const convs = await socialApi.listChatConversations();
-      const nextUnread: Record<number, number> = {};
-      const friendsToAutoOpen: FriendUser[] = [];
+      const [convs, rooms] = await Promise.all([
+        socialApi.listChatConversations().catch(() => []),
+        socialApi.listChatRooms().catch(() => []),
+      ]);
+      setChatRooms(rooms);
+
+      const nextUnread: Record<string, number> = {};
+      const toAutoOpen: ChatTarget[] = [];
 
       for (const c of convs) {
-        if (c.unreadCount > 0) {
-          nextUnread[c.friendId] = c.unreadCount;
-        }
-        const prev = prevConvStateRef.current.get(c.friendId);
+        const key = `dm:${c.friendId}`;
+        if (c.unreadCount > 0) nextUnread[key] = c.unreadCount;
+        const prev = prevChatStateRef.current.get(key);
         const hasNewMessage =
           c.unreadCount > 0 &&
-          ((!autoOpenedInitialRef.current && friendsToAutoOpen.length === 0) ||
+          ((!autoOpenedInitialRef.current && toAutoOpen.length === 0) ||
             (autoOpenedInitialRef.current &&
               (c.unreadCount > (prev?.unread ?? 0) ||
                 (Boolean(c.lastMessageAt) && c.lastMessageAt !== prev?.lastAt))));
 
         if (hasNewMessage) {
-          friendsToAutoOpen.push({
-            id: c.friendId,
-            fullName: c.friendName,
-            avatarUrl: c.friendAvatarUrl,
-            jlptLevel: c.friendJlptLevel,
-            online: c.online,
-            friendshipStatus: 'ACCEPTED',
+          toAutoOpen.push({
+            kind: 'DM',
+            key,
+            friend: {
+              id: c.friendId,
+              fullName: c.friendName,
+              avatarUrl: c.friendAvatarUrl,
+              jlptLevel: c.friendJlptLevel,
+              online: c.online,
+              friendshipStatus: 'ACCEPTED',
+            },
           });
         }
-        prevConvStateRef.current.set(c.friendId, {
+        prevChatStateRef.current.set(key, {
           unread: c.unreadCount,
           lastAt: c.lastMessageAt ?? null,
         });
       }
 
-      autoOpenedInitialRef.current = true;
-      setUnreadByFriend(nextUnread);
+      for (const r of rooms) {
+        const key = `room:${r.id}`;
+        if (r.unreadCount > 0) nextUnread[key] = r.unreadCount;
+        const prev = prevChatStateRef.current.get(key);
+        const hasNewMessage =
+          r.unreadCount > 0 &&
+          ((!autoOpenedInitialRef.current && toAutoOpen.length === 0) ||
+            (autoOpenedInitialRef.current &&
+              (r.unreadCount > (prev?.unread ?? 0) ||
+                (Boolean(r.lastMessageAt) && r.lastMessageAt !== prev?.lastAt))));
 
-      for (const f of friendsToAutoOpen) {
-        handleOpenChat(f);
+        if (hasNewMessage) {
+          toAutoOpen.push({ kind: 'ROOM', key, room: r });
+        }
+        prevChatStateRef.current.set(key, {
+          unread: r.unreadCount,
+          lastAt: r.lastMessageAt ?? null,
+        });
+      }
+
+      autoOpenedInitialRef.current = true;
+      setUnreadByKey(nextUnread);
+
+      for (const target of toAutoOpen) {
+        openChatTarget(target);
       }
     } catch {
-      // Bỏ qua nhẹ nhàng nếu backend chưa restart
+      // Bỏ qua nhẹ nhàng nếu mất mạng tạm thời
     }
-  }, [handleOpenChat]);
+  }, [openChatTarget]);
 
   useEffect(() => {
     pollConversations();
@@ -182,10 +263,12 @@ export default function SocialDashboard({
     };
     document.addEventListener('visibilitychange', onActive);
     window.addEventListener('focus', onActive);
+    window.addEventListener('online', onActive);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onActive);
       window.removeEventListener('focus', onActive);
+      window.removeEventListener('online', onActive);
     };
   }, [pollConversations]);
 
@@ -618,7 +701,8 @@ export default function SocialDashboard({
             activeJlpt={jlptTag}
             friends={friends}
             incomingRequests={incomingRequests}
-            unreadByFriend={unreadByFriend}
+            chatRooms={chatRooms}
+            unreadByKey={unreadByKey}
             onSelectJlpt={(next) => {
               if (activeView !== 'feed') switchView('feed');
               setFilters({ jlptTag: next });
@@ -626,6 +710,8 @@ export default function SocialDashboard({
             onOpenFriends={() => switchView('friends')}
             onSelectAuthor={handleOpenAuthorProfile}
             onOpenChat={handleOpenChat}
+            onOpenRoomChat={handleOpenRoomChat}
+            onCreateChatRoom={handleCreateChatRoom}
             onAcceptRequest={async (userId) => {
               await socialApi.acceptFriendRequest(userId);
               await refreshFriends();
@@ -639,13 +725,16 @@ export default function SocialDashboard({
         </div>
       </div>
 
-      {/* Mini-Chat 1-1 Dock góc phải dưới */}
+      {/* Mini-Chat 1-1 & Group Chat Dock góc phải dưới */}
       <MiniChatDock
-        openFriends={openChatFriends}
-        unreadByFriend={unreadByFriend}
-        expandSignalByFriend={expandSignalByFriend}
-        onCloseFriend={handleCloseChat}
+        openChats={openChats}
+        allFriends={friends}
+        unreadByKey={unreadByKey}
+        expandSignalByKey={expandSignalByKey}
+        onCloseChat={handleCloseChat}
         onMarkedRead={handleMarkedChatRead}
+        onRoomUpdated={handleRoomUpdated}
+        onRoomLeft={handleRoomLeft}
       />
 
       {/* Quick Flashcard Modal (Portal vào document.body để không bị cắt bởi transform của <main>) */}

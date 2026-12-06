@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 
 public final class SocialChatDtos {
 
@@ -19,7 +20,10 @@ public final class SocialChatDtos {
     public static class ChatMessageDto {
         private Long id;
         private Long senderId;
+        private String senderName;
+        private String senderAvatarUrl;
         private Long receiverId;
+        private Long roomId;
         private String content;
         private String mediaType; // IMAGE | VIDEO | null
         private String mediaUrl;
@@ -41,6 +45,50 @@ public final class SocialChatDtos {
         private String lastMessage;
         private OffsetDateTime lastMessageAt;
         private int unreadCount;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ChatRoomMemberDto {
+        private Long id;
+        private String fullName;
+        private String avatarUrl;
+        private String jlptLevel;
+        private String role;
+        private boolean online;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ChatRoomDto {
+        private Long id;
+        private String name;
+        private Long creatorId;
+        private int memberCount;
+        private List<ChatRoomMemberDto> members;
+        private String lastMessage;
+        private String lastSenderName;
+        private OffsetDateTime lastMessageAt;
+        private int unreadCount;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CreateChatRoomRequest {
+        private String name;
+        private List<Long> memberIds;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class AddRoomMemberRequest {
+        private Long userId;
     }
 
     @Data

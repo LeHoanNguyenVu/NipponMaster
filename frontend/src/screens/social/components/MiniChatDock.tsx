@@ -1,29 +1,61 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Clock,
   Film,
   ImagePlus,
   Loader2,
+  LogOut,
   MessageCircle,
   Minus,
+  RotateCw,
   Send,
   Smile,
+  UserPlus,
+  UsersRound,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
   socialApi,
   type ChatMessage,
+  type ChatRoom,
   type FriendUser,
-  type UploadedChatMedia,
 } from '../../../api/socialApi';
+import { useAuthStore } from '../../../store/useAuthStore';
 import ImageLightboxModal from './ImageLightboxModal';
 
+export type ChatTarget =
+  | { kind: 'DM'; key: string; friend: FriendUser }
+  | { kind: 'ROOM'; key: string; room: ChatRoom };
+
 interface MiniChatDockProps {
-  openFriends: FriendUser[];
-  unreadByFriend: Record<number, number>;
-  expandSignalByFriend: Record<number, number>;
-  onCloseFriend: (friendId: number) => void;
-  onMarkedRead: (friendId: number) => void;
+  openChats: ChatTarget[];
+  allFriends: FriendUser[];
+  unreadByKey: Record<string, number>;
+  expandSignalByKey: Record<string, number>;
+  onCloseChat: (chatKey: string) => void;
+  onMarkedRead: (chatKey: string) => void;
+  onRoomUpdated: (room: ChatRoom) => void;
+  onRoomLeft: (roomId: number) => void;
+}
+
+interface PendingAttachment {
+  mediaType: 'IMAGE' | 'VIDEO';
+  previewUrl: string;
+  uploadedUrl?: string;
+  file?: File;
+}
+
+interface QueuedChatMessage {
+  localId: string;
+  content: string;
+  mediaType?: 'IMAGE' | 'VIDEO' | null;
+  mediaUrl?: string | null;
+  localPreviewUrl?: string | null;
+  createdAt: string;
+  status: 'sending' | 'failed';
+  errorMsg?: string;
 }
 
 const CHAT_EMOJIS = [
@@ -41,54 +73,110 @@ function formatMsgTime(iso: string): string {
   }
 }
 
+function isRetryableNetworkError(err: any): boolean {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  if (!err?.response) return true; // ERR_NETWORK, timeout, server unreachable
+  const status = Number(err.response.status || 0);
+  return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
+function outboxStorageKey(userId: number | undefined, chatKey: string): string {
+  return `nippon_chat_outbox_${userId || 'me'}_${chatKey}`;
+}
+
+function loadOutbox(userId: number | undefined, chatKey: string): QueuedChatMessage[] {
+  try {
+    const raw = localStorage.getItem(outboxStorageKey(userId, chatKey));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item: QueuedChatMessage) => ({
+      ...item,
+      status: item.status === 'failed' ? 'failed' : 'sending',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function saveOutbox(userId: number | undefined, chatKey: string, items: QueuedChatMessage[]) {
+  try {
+    // Chỉ lưu các mục không phụ thuộc vào File trong RAM (blob URL sẽ mất sau reload)
+    const serializable = items
+      .filter((it) => !it.localPreviewUrl || Boolean(it.mediaUrl))
+      .map((it) => ({
+        localId: it.localId,
+        content: it.content,
+        mediaType: it.mediaType ?? null,
+        mediaUrl: it.mediaUrl ?? null,
+        createdAt: it.createdAt,
+        status: it.status,
+        errorMsg: it.errorMsg,
+      }));
+    if (serializable.length === 0) {
+      localStorage.removeItem(outboxStorageKey(userId, chatKey));
+    } else {
+      localStorage.setItem(outboxStorageKey(userId, chatKey), JSON.stringify(serializable));
+    }
+  } catch {}
+}
+
 function MiniChatWindow({
-  friend,
+  target,
+  allFriends,
   unreadCount,
   expandSignal,
   onClose,
   onMarkedRead,
+  onRoomUpdated,
+  onRoomLeft,
 }: {
-  friend: FriendUser;
+  target: ChatTarget;
+  allFriends: FriendUser[];
   unreadCount: number;
   expandSignal: number;
   onClose: () => void;
-  onMarkedRead: (friendId: number) => void;
+  onMarkedRead: (chatKey: string) => void;
+  onRoomUpdated: (room: ChatRoom) => void;
+  onRoomLeft: (roomId: number) => void;
 }) {
+  const currentUserId = useAuthStore((s) => s.user?.id);
+  const chatKey = target.key;
+
   const [minimized, setMinimized] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [pendingQueue, setPendingQueue] = useState<QueuedChatMessage[]>(() =>
+    loadOutbox(currentUserId, chatKey)
+  );
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [hasMore, setHasMore] = useState(false);
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [draft, setDraft] = useState('');
-  const [pendingMedia, setPendingMedia] = useState<UploadedChatMedia | null>(null);
+  const [pendingMedia, setPendingMedia] = useState<PendingAttachment | null>(null);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [showAddMember, setShowAddMember] = useState(false);
+  const [addingMemberId, setAddingMemberId] = useState<number | null>(null);
   const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const windowRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const prevLastMsgIdRef = useRef<number | null>(null);
+  const prevLastItemKeyRef = useRef<string | null>(null);
   const stickToBottomRef = useRef<boolean>(true);
   const onMarkedReadRef = useRef(onMarkedRead);
   const minimizedRef = useRef(minimized);
   const unreadRef = useRef(unreadCount);
-
-  const scrollToBottom = useCallback((smooth = false) => {
-    requestAnimationFrame(() => {
-      const el = scrollContainerRef.current;
-      if (!el) return;
-      if (smooth) {
-        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-      } else {
-        el.scrollTop = el.scrollHeight;
-      }
-    });
-  }, []);
+  const targetRef = useRef(target);
+  const pendingQueueRef = useRef<QueuedChatMessage[]>(pendingQueue);
+  const pendingFilesRef = useRef<Map<string, File>>(new Map());
+  const flushingRef = useRef<boolean>(false);
 
   useEffect(() => {
     onMarkedReadRef.current = onMarkedRead;
@@ -102,6 +190,27 @@ function MiniChatWindow({
     unreadRef.current = unreadCount;
   }, [unreadCount]);
 
+  useEffect(() => {
+    targetRef.current = target;
+  }, [target]);
+
+  useEffect(() => {
+    pendingQueueRef.current = pendingQueue;
+    saveOutbox(currentUserId, chatKey, pendingQueue);
+  }, [pendingQueue, currentUserId, chatKey]);
+
+  const scrollToBottom = useCallback((smooth = false) => {
+    requestAnimationFrame(() => {
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      if (smooth) {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+  }, []);
+
   // Tự mở rộng lại khung chat nếu đang thu nhỏ mà có tin nhắn mới đến
   useEffect(() => {
     if (expandSignal > 0) {
@@ -113,68 +222,168 @@ function MiniChatWindow({
 
   const markReadNow = useCallback(() => {
     if (unreadRef.current <= 0) return;
-    socialApi
-      .markChatRead(friend.id)
-      .then(() => onMarkedReadRef.current(friend.id))
-      .catch(() => {});
-  }, [friend.id]);
+    const t = targetRef.current;
+    const req =
+      t.kind === 'DM'
+        ? socialApi.markChatRead(t.friend.id)
+        : socialApi.markRoomRead(t.room.id);
+    req.then(() => onMarkedReadRef.current(t.key)).catch(() => {});
+  }, []);
 
-  // Chỉ chạy tải ngầm — tuyệt đối không bật lại spinner loading khi Alt-Tab hay poll định kỳ
-  const fetchLatest = useCallback(
-    async (isInitial = false) => {
-      try {
-        const page = await socialApi.listChatMessages(friend.id, null, 30);
-        setMessages((prev) => {
-          if (isInitial || prev.length === 0) return page.items;
-          const map = new Map<number, ChatMessage>();
-          for (const m of prev) map.set(m.id, m);
-          for (const m of page.items) map.set(m.id, m);
-          return Array.from(map.values()).sort((a, b) => a.id - b.id);
-        });
-        if (isInitial) {
-          setHasMore(page.hasMore);
-          setNextCursor(page.nextCursor);
+  // Xử lý hàng đợi tin nhắn chờ (Outbox FIFO): tự gửi ngay khi mạng ổn định lại
+  const flushOutbox = useCallback(async () => {
+    if (flushingRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const sendingItems = pendingQueueRef.current.filter((it) => it.status === 'sending');
+    if (sendingItems.length === 0) return;
+
+    flushingRef.current = true;
+    try {
+      for (const item of sendingItems) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) break;
+        const currentTarget = targetRef.current;
+        try {
+          let mediaUrl = item.mediaUrl || null;
+          let mediaType = item.mediaType || null;
+          const queuedFile = pendingFilesRef.current.get(item.localId);
+          if (!mediaUrl && queuedFile) {
+            const uploaded = await socialApi.uploadChatMedia(queuedFile);
+            mediaUrl = uploaded.url;
+            mediaType = uploaded.mediaType;
+          }
+
+          const mediaPayload =
+            mediaUrl && mediaType ? { mediaType, mediaUrl } : null;
+
+          const sent =
+            currentTarget.kind === 'DM'
+              ? await socialApi.sendChatMessage(
+                  currentTarget.friend.id,
+                  item.content,
+                  mediaPayload
+                )
+              : await socialApi.sendRoomMessage(
+                  currentTarget.room.id,
+                  item.content,
+                  mediaPayload
+                );
+
+          // Thành công -> thay bong bóng "Đang gửi..." bằng tin nhắn thật từ server
+          setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
+          setPendingQueue((prev) => prev.filter((q) => q.localId !== item.localId));
+          pendingFilesRef.current.delete(item.localId);
+          if (item.localPreviewUrl?.startsWith('blob:')) {
+            URL.revokeObjectURL(item.localPreviewUrl);
+          }
+          setError(null);
+        } catch (err: any) {
+          if (isRetryableNetworkError(err)) {
+            // Giữ nguyên trạng thái "Đang gửi..." và dừng vòng lặp để giữ đúng thứ tự FIFO khi có mạng lại
+            break;
+          }
+          const msg = err?.response?.data?.message || 'Không thể gửi tin nhắn này.';
+          setPendingQueue((prev) =>
+            prev.map((q) =>
+              q.localId === item.localId ? { ...q, status: 'failed', errorMsg: msg } : q
+            )
+          );
         }
-        setError(null);
-        // Chỉ tự đánh dấu đã đọc khi người dùng đang focus trực tiếp trong khung chat
-        const isFocusedInside =
-          !minimizedRef.current &&
-          document.hasFocus() &&
-          windowRef.current?.contains(document.activeElement);
-        if (isFocusedInside && page.items.some((m) => !m.fromMe && !m.read)) {
-          socialApi
-            .markChatRead(friend.id)
-            .then(() => onMarkedReadRef.current(friend.id))
-            .catch(() => {});
-        }
-      } catch (err: any) {
-        if (isInitial) {
-          setError(err?.response?.data?.message || 'Không thể tải tin nhắn với bạn học này.');
-        }
-      } finally {
-        if (isInitial) setLoading(false);
       }
-    },
-    [friend.id]
-  );
+    } finally {
+      flushingRef.current = false;
+    }
+  }, []);
 
-  // Chỉ bật loading lần đầu khi mở mới friend.id; poll ngầm mỗi 4s không bao giờ gây nháy
+  // Theo dõi trạng thái mạng online/offline + tự flush outbox định kỳ
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      flushOutbox();
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const retryTimer = window.setInterval(() => {
+      if (navigator.onLine && pendingQueueRef.current.some((q) => q.status === 'sending')) {
+        flushOutbox();
+      }
+    }, 3500);
+
+    // Thử gửi ngay các tin còn sót từ localStorage nếu đang có mạng
+    if (navigator.onLine) {
+      flushOutbox();
+    }
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.clearInterval(retryTimer);
+    };
+  }, [flushOutbox]);
+
+  // Chỉ chạy tải ngầm — không bật lại spinner loading khi Alt-Tab hay poll định kỳ
+  const fetchLatest = useCallback(async (isInitial = false) => {
+    const t = targetRef.current;
+    try {
+      const page =
+        t.kind === 'DM'
+          ? await socialApi.listChatMessages(t.friend.id, null, 30)
+          : await socialApi.listRoomMessages(t.room.id, null, 30);
+
+      setMessages((prev) => {
+        if (isInitial || prev.length === 0) return page.items;
+        const map = new Map<number, ChatMessage>();
+        for (const m of prev) map.set(m.id, m);
+        for (const m of page.items) map.set(m.id, m);
+        return Array.from(map.values()).sort((a, b) => a.id - b.id);
+      });
+      if (isInitial) {
+        setHasMore(page.hasMore);
+        setNextCursor(page.nextCursor);
+      }
+      setError(null);
+
+      const isFocusedInside =
+        !minimizedRef.current &&
+        document.hasFocus() &&
+        windowRef.current?.contains(document.activeElement);
+      if (isFocusedInside && (unreadRef.current > 0 || page.items.some((m) => !m.fromMe && !m.read))) {
+        const req =
+          t.kind === 'DM'
+            ? socialApi.markChatRead(t.friend.id)
+            : socialApi.markRoomRead(t.room.id);
+        req.then(() => onMarkedReadRef.current(t.key)).catch(() => {});
+      }
+    } catch (err: any) {
+      if (isInitial && !isRetryableNetworkError(err)) {
+        setError(err?.response?.data?.message || 'Không thể tải tin nhắn.');
+      }
+    } finally {
+      if (isInitial) setLoading(false);
+    }
+  }, []);
+
   // shortcut: polling 4s when chat window is open; upgrade to STOMP WebSocket above 500 concurrent users
   useEffect(() => {
     setLoading(true);
-    prevLastMsgIdRef.current = null;
+    prevLastItemKeyRef.current = null;
     stickToBottomRef.current = true;
     fetchLatest(true);
 
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !minimizedRef.current) {
+      if (document.visibilityState === 'visible' && !minimizedRef.current && navigator.onLine) {
         fetchLatest(false);
       }
     }, 4000);
 
     const onFocusOrVisible = () => {
-      if (document.visibilityState === 'visible' && !minimizedRef.current) {
+      if (document.visibilityState === 'visible' && !minimizedRef.current && navigator.onLine) {
         fetchLatest(false);
+        flushOutbox();
       }
     };
     document.addEventListener('visibilitychange', onFocusOrVisible);
@@ -185,21 +394,26 @@ function MiniChatWindow({
       document.removeEventListener('visibilitychange', onFocusOrVisible);
       window.removeEventListener('focus', onFocusOrVisible);
     };
-  }, [fetchLatest]);
+  }, [chatKey, fetchLatest, flushOutbox]);
 
-  // Tự cuộn ngay tới tin nhắn mới nhất khi mở khung chat, mở rộng lại, hoặc có tin mới đến
-  const lastMsgId = messages.length > 0 ? messages[messages.length - 1].id : null;
+  // Tự cuộn ngay tới tin nhắn mới nhất (tính cả tin đang chờ gửi trong outbox)
+  const lastItemKey =
+    pendingQueue.length > 0
+      ? `q:${pendingQueue[pendingQueue.length - 1].localId}`
+      : messages.length > 0
+        ? `m:${messages[messages.length - 1].id}`
+        : null;
+
   useEffect(() => {
-    if (minimized || loading || lastMsgId === null) return;
-    const isFirstPaint = prevLastMsgIdRef.current === null;
-    if (isFirstPaint || lastMsgId !== prevLastMsgIdRef.current) {
+    if (minimized || loading || lastItemKey === null) return;
+    const isFirstPaint = prevLastItemKeyRef.current === null;
+    if (isFirstPaint || lastItemKey !== prevLastItemKeyRef.current) {
       stickToBottomRef.current = true;
       scrollToBottom(!isFirstPaint);
-      prevLastMsgIdRef.current = lastMsgId;
+      prevLastItemKeyRef.current = lastItemKey;
     }
-  }, [lastMsgId, minimized, loading, scrollToBottom]);
+  }, [lastItemKey, minimized, loading, scrollToBottom]);
 
-  // Khi vừa tải xong lần đầu hoặc mở lại từ trạng thái thu nhỏ -> cuộn thẳng xuống tin mới nhất
   useEffect(() => {
     if (!minimized && !loading) {
       stickToBottomRef.current = true;
@@ -211,7 +425,11 @@ function MiniChatWindow({
     if (!hasMore || !nextCursor || loadingOlder) return;
     setLoadingOlder(true);
     try {
-      const page = await socialApi.listChatMessages(friend.id, nextCursor, 30);
+      const t = targetRef.current;
+      const page =
+        t.kind === 'DM'
+          ? await socialApi.listChatMessages(t.friend.id, nextCursor, 30)
+          : await socialApi.listRoomMessages(t.room.id, nextCursor, 30);
       setMessages((prev) => {
         const ids = new Set(prev.map((m) => m.id));
         const older = page.items.filter((m) => !ids.has(m.id));
@@ -244,40 +462,86 @@ function MiniChatWindow({
       return;
     }
 
-    setUploadingMedia(true);
+    const mediaType: 'IMAGE' | 'VIDEO' = isVideo ? 'VIDEO' : 'IMAGE';
+    const localUrl = URL.createObjectURL(file);
     setError(null);
+
+    // Nếu đang mất mạng -> giữ file cục bộ để chờ mạng có lại sẽ tự upload & gửi
+    if (!navigator.onLine) {
+      setPendingMedia({ mediaType, previewUrl: localUrl, file });
+      return;
+    }
+
+    setUploadingMedia(true);
     try {
       const uploaded = await socialApi.uploadChatMedia(file);
-      setPendingMedia(uploaded);
+      URL.revokeObjectURL(localUrl);
+      setPendingMedia({
+        mediaType: uploaded.mediaType,
+        previewUrl: uploaded.url,
+        uploadedUrl: uploaded.url,
+      });
     } catch (err: any) {
-      setError(err?.response?.data?.message || 'Tải ảnh/video thất bại.');
+      if (isRetryableNetworkError(err)) {
+        setPendingMedia({ mediaType, previewUrl: localUrl, file });
+      } else {
+        URL.revokeObjectURL(localUrl);
+        setError(err?.response?.data?.message || 'Tải ảnh/video thất bại.');
+      }
     } finally {
       setUploadingMedia(false);
     }
   };
 
-  const handleSend = async (e: React.FormEvent) => {
+  const handleSend = (e: React.FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
-    if ((!text && !pendingMedia) || sending || uploadingMedia) return;
-    setSending(true);
-    setError(null);
-    try {
-      const sent = await socialApi.sendChatMessage(
-        friend.id,
-        text,
-        pendingMedia ? { mediaType: pendingMedia.mediaType, mediaUrl: pendingMedia.url } : null
-      );
-      setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
-      setDraft('');
-      setPendingMedia(null);
-      setShowEmojiPicker(false);
-      markReadNow();
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'Gửi tin nhắn thất bại.');
-    } finally {
-      setSending(false);
+    if ((!text && !pendingMedia) || uploadingMedia) return;
+
+    const localId = `outbox-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const queued: QueuedChatMessage = {
+      localId,
+      content: text,
+      mediaType: pendingMedia?.mediaType ?? null,
+      mediaUrl: pendingMedia?.uploadedUrl ?? null,
+      localPreviewUrl: pendingMedia?.uploadedUrl ? null : pendingMedia?.previewUrl ?? null,
+      createdAt: new Date().toISOString(),
+      status: 'sending',
+    };
+    if (pendingMedia?.file && !pendingMedia.uploadedUrl) {
+      pendingFilesRef.current.set(localId, pendingMedia.file);
     }
+
+    // Đưa ngay vào bong bóng "Đang gửi..." giống Messenger, xóa ô nhập ngay lập tức
+    const nextQueue = [...pendingQueueRef.current, queued];
+    pendingQueueRef.current = nextQueue;
+    setPendingQueue(nextQueue);
+    setDraft('');
+    setPendingMedia(null);
+    setShowEmojiPicker(false);
+    setError(null);
+    markReadNow();
+
+    // Bắt đầu gửi ngay nếu đang có mạng (nếu mất mạng sẽ ở trạng thái "Đang gửi..." cho tới khi có mạng lại)
+    flushOutbox();
+  };
+
+  const handleRetryQueued = (localId: string) => {
+    const nextQueue = pendingQueueRef.current.map((q) =>
+      q.localId === localId ? { ...q, status: 'sending' as const, errorMsg: undefined } : q
+    );
+    pendingQueueRef.current = nextQueue;
+    setPendingQueue(nextQueue);
+    flushOutbox();
+  };
+
+  const handleRemoveQueued = (localId: string) => {
+    const targetItem = pendingQueueRef.current.find((q) => q.localId === localId);
+    if (targetItem?.localPreviewUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(targetItem.localPreviewUrl);
+    }
+    pendingFilesRef.current.delete(localId);
+    setPendingQueue((prev) => prev.filter((q) => q.localId !== localId));
   };
 
   const handleInsertEmoji = (emoji: string) => {
@@ -285,7 +549,43 @@ function MiniChatWindow({
     inputRef.current?.focus();
   };
 
-  const initial = (friend.fullName || 'U')[0].toUpperCase();
+  const handleAddMember = async (friendId: number) => {
+    if (target.kind !== 'ROOM') return;
+    setAddingMemberId(friendId);
+    try {
+      const updated = await socialApi.addChatRoomMember(target.room.id, friendId);
+      onRoomUpdated(updated);
+      setShowAddMember(false);
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Không thể thêm thành viên.');
+    } finally {
+      setAddingMemberId(null);
+    }
+  };
+
+  const handleLeaveRoom = async () => {
+    if (target.kind !== 'ROOM') return;
+    if (!window.confirm(`Bạn có chắc muốn rời nhóm "${target.room.name}"?`)) return;
+    try {
+      await socialApi.leaveChatRoom(target.room.id);
+      onRoomLeft(target.room.id);
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Không thể rời nhóm.');
+    }
+  };
+
+  const isRoom = target.kind === 'ROOM';
+  const title = isRoom ? target.room.name : target.friend.fullName;
+  const subtitle = isRoom
+    ? `${target.room.memberCount} thành viên`
+    : `${target.friend.jlptLevel || 'N5'} · ${target.friend.online ? 'Đang hoạt động' : 'Ngoại tuyến'}`;
+
+  const existingMemberIds = isRoom
+    ? new Set(target.room.members.map((m) => m.id))
+    : new Set<number>();
+  const invitableFriends = isRoom
+    ? allFriends.filter((f) => !existingMemberIds.has(f.id))
+    : [];
 
   return (
     <>
@@ -293,8 +593,8 @@ function MiniChatWindow({
         ref={windowRef}
         onMouseDown={markReadNow}
         onFocus={markReadNow}
-        data-testid={`mini-chat-${friend.id}`}
-        className="w-[310px] sm:w-[332px] bg-surface-container-lowest border border-outline-variant shadow-2xl flex flex-col overflow-hidden"
+        data-testid={`mini-chat-${chatKey}`}
+        className="w-[314px] sm:w-[336px] bg-surface-container-lowest border border-outline-variant shadow-2xl flex flex-col overflow-hidden"
         style={{ borderRadius: '6px 6px 0 0' }}
       >
         {/* Header */}
@@ -305,26 +605,32 @@ function MiniChatWindow({
             className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
           >
             <div className="relative shrink-0">
-              {friend.avatarUrl ? (
+              {isRoom ? (
+                <div className="w-7 h-7 rounded-full bg-white/20 text-white flex items-center justify-center border border-white/40">
+                  <UsersRound size={14} />
+                </div>
+              ) : target.friend.avatarUrl ? (
                 <img
-                  src={friend.avatarUrl}
-                  alt={friend.fullName}
+                  src={target.friend.avatarUrl}
+                  alt={target.friend.fullName}
                   className="w-7 h-7 rounded-full object-cover border border-white/50"
                 />
               ) : (
                 <div className="w-7 h-7 rounded-full bg-white/20 text-white font-bold text-xs flex items-center justify-center font-serif">
-                  {initial}
+                  {(target.friend.fullName || 'U')[0].toUpperCase()}
                 </div>
               )}
-              <span
-                className={`absolute bottom-0 right-0 w-2 h-2 rounded-full border border-primary ${
-                  friend.online ? 'bg-emerald-400' : 'bg-white/40'
-                }`}
-              />
+              {!isRoom && (
+                <span
+                  className={`absolute bottom-0 right-0 w-2 h-2 rounded-full border border-primary ${
+                    target.friend.online ? 'bg-emerald-400' : 'bg-white/40'
+                  }`}
+                />
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
-                <p className="text-xs font-bold truncate leading-tight">{friend.fullName}</p>
+                <p className="text-xs font-bold truncate leading-tight">{title}</p>
                 {unreadCount > 0 && (
                   <span
                     className="w-2.5 h-2.5 rounded-full bg-rose-400 ring-2 ring-white shrink-0"
@@ -332,13 +638,33 @@ function MiniChatWindow({
                   />
                 )}
               </div>
-              <p className="text-[10px] text-white/80 font-mono">
-                {friend.jlptLevel || 'N5'} · {friend.online ? 'Đang hoạt động' : 'Ngoại tuyến'}
-              </p>
+              <p className="text-[10px] text-white/80 font-mono truncate">{subtitle}</p>
             </div>
           </button>
 
           <div className="flex items-center gap-0.5 shrink-0">
+            {isRoom && !minimized && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowAddMember((v) => !v)}
+                  aria-label="Thêm thành viên"
+                  title="Thêm bạn vào nhóm"
+                  className="p-1 hover:bg-white/15 rounded cursor-pointer"
+                >
+                  <UserPlus size={13} />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLeaveRoom}
+                  aria-label="Rời nhóm chat"
+                  title="Rời nhóm"
+                  className="p-1 hover:bg-white/15 rounded cursor-pointer"
+                >
+                  <LogOut size={13} />
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setMinimized((v) => !v)}
@@ -361,6 +687,52 @@ function MiniChatWindow({
         {/* Body */}
         {!minimized && (
           <>
+            {/* Banner mất mạng */}
+            {!isOnline && (
+              <div className="px-3 py-1.5 bg-amber-500/15 border-b border-amber-500/30 text-amber-900 text-[11px] font-medium flex items-center gap-1.5">
+                <WifiOff size={12} className="shrink-0" />
+                <span>Đang mất mạng — tin nhắn sẽ tự gửi khi có kết nối lại</span>
+              </div>
+            )}
+
+            {/* Panel thêm thành viên nhanh cho nhóm chat */}
+            {isRoom && showAddMember && (
+              <div className="px-3 py-2 bg-surface-container border-b border-outline-variant/60 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-bold text-on-surface">
+                  <span>Thêm bạn vào nhóm</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddMember(false)}
+                    className="text-outline hover:text-on-surface cursor-pointer"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                {invitableFriends.length === 0 ? (
+                  <p className="text-[11px] text-outline">
+                    Tất cả bạn bè của bạn đều đã ở trong nhóm này.
+                  </p>
+                ) : (
+                  <div className="max-h-28 overflow-y-auto space-y-1">
+                    {invitableFriends.map((f) => (
+                      <div key={f.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate text-on-surface">{f.fullName}</span>
+                        <button
+                          type="button"
+                          disabled={addingMemberId === f.id}
+                          onClick={() => handleAddMember(f.id)}
+                          className="px-2 py-0.5 text-[10px] font-bold bg-primary text-on-primary cursor-pointer disabled:opacity-50"
+                          style={{ borderRadius: '3px' }}
+                        >
+                          {addingMemberId === f.id ? '...' : '+ Thêm'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div
               ref={scrollContainerRef}
               onScroll={() => {
@@ -388,77 +760,160 @@ function MiniChatWindow({
                   <Loader2 size={14} className="animate-spin text-primary" />
                   <span>Đang tải hội thoại...</span>
                 </div>
-              ) : messages.length === 0 ? (
+              ) : messages.length === 0 && pendingQueue.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center px-4 gap-1.5 text-outline">
                   <MessageCircle size={22} className="text-primary/50" />
                   <p className="text-xs font-medium text-on-surface-variant">
-                    Bắt đầu trò chuyện với {friend.fullName}
+                    {isRoom
+                      ? `Chào mừng tới nhóm "${target.room.name}"`
+                      : `Bắt đầu trò chuyện với ${target.friend.fullName}`}
                   </p>
                   <p className="text-[11px]">
                     Thử chào bằng tiếng Nhật: 「こんにちは！一緒に勉強しましょう！」
                   </p>
                 </div>
               ) : (
-                messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`flex flex-col ${m.fromMe ? 'items-end' : 'items-start'}`}
-                  >
-                    {m.mediaUrl && m.mediaType === 'IMAGE' && (
-                      <button
-                        type="button"
-                        onClick={() => setLightboxImageUrl(m.mediaUrl!)}
-                        className="mb-1 max-w-[82%] overflow-hidden rounded border border-outline-variant/60 bg-surface-container cursor-pointer"
-                      >
-                        <img
-                          src={m.mediaUrl}
-                          alt="Ảnh tin nhắn"
-                          loading="lazy"
-                          onLoad={() => {
-                            if (stickToBottomRef.current) scrollToBottom(false);
+                <>
+                  {messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`flex flex-col ${m.fromMe ? 'items-end' : 'items-start'}`}
+                    >
+                      {/* Hiện tên người gửi trong nhóm chat */}
+                      {isRoom && !m.fromMe && m.senderName && (
+                        <div className="flex items-center gap-1.5 mb-0.5 px-0.5">
+                          {m.senderAvatarUrl ? (
+                            <img
+                              src={m.senderAvatarUrl}
+                              alt={m.senderName}
+                              className="w-4 h-4 rounded-full object-cover"
+                            />
+                          ) : (
+                            <span className="w-4 h-4 rounded-full bg-primary/15 text-primary text-[9px] font-bold flex items-center justify-center">
+                              {m.senderName[0].toUpperCase()}
+                            </span>
+                          )}
+                          <span className="text-[10px] font-semibold text-on-surface-variant">
+                            {m.senderName}
+                          </span>
+                        </div>
+                      )}
+
+                      {m.mediaUrl && m.mediaType === 'IMAGE' && (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxImageUrl(m.mediaUrl!)}
+                          className="mb-1 max-w-[82%] overflow-hidden rounded border border-outline-variant/60 bg-surface-container cursor-pointer"
+                        >
+                          <img
+                            src={m.mediaUrl}
+                            alt="Ảnh tin nhắn"
+                            loading="lazy"
+                            onLoad={() => {
+                              if (stickToBottomRef.current) scrollToBottom(false);
+                            }}
+                            className="max-h-48 w-auto object-cover"
+                          />
+                        </button>
+                      )}
+
+                      {m.mediaUrl && m.mediaType === 'VIDEO' && (
+                        <div className="mb-1 max-w-[85%] overflow-hidden rounded border border-outline-variant/60 bg-black">
+                          <video
+                            src={m.mediaUrl}
+                            controls
+                            preload="metadata"
+                            playsInline
+                            onLoadedMetadata={() => {
+                              if (stickToBottomRef.current) scrollToBottom(false);
+                            }}
+                            className="max-h-52 w-full"
+                          />
+                        </div>
+                      )}
+
+                      {m.content && (
+                        <div
+                          className={`max-w-[82%] px-3 py-1.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                            m.fromMe
+                              ? 'bg-primary text-on-primary'
+                              : 'bg-surface-container-lowest border border-outline-variant/60 text-on-surface'
+                          }`}
+                          style={{
+                            borderRadius: m.fromMe
+                              ? '10px 10px 2px 10px'
+                              : '10px 10px 10px 2px',
                           }}
-                          className="max-h-48 w-auto object-cover"
-                        />
-                      </button>
-                    )}
+                        >
+                          {m.content}
+                        </div>
+                      )}
 
-                    {m.mediaUrl && m.mediaType === 'VIDEO' && (
-                      <div className="mb-1 max-w-[85%] overflow-hidden rounded border border-outline-variant/60 bg-black">
-                        <video
-                          src={m.mediaUrl}
-                          controls
-                          preload="metadata"
-                          playsInline
-                          onLoadedMetadata={() => {
-                            if (stickToBottomRef.current) scrollToBottom(false);
-                          }}
-                          className="max-h-52 w-full"
-                        />
+                      <span className="text-[9px] text-outline mt-0.5 px-1 font-mono">
+                        {formatMsgTime(m.createdAt)}
+                      </span>
+                    </div>
+                  ))}
+
+                  {/* Tin nhắn đang chờ gửi / offline outbox */}
+                  {pendingQueue.map((q) => {
+                    const previewMediaUrl = q.mediaUrl || q.localPreviewUrl;
+                    return (
+                      <div key={q.localId} className="flex flex-col items-end opacity-80">
+                        {previewMediaUrl && q.mediaType === 'IMAGE' && (
+                          <div className="mb-1 max-w-[82%] overflow-hidden rounded border border-primary/40 bg-surface-container">
+                            <img
+                              src={previewMediaUrl}
+                              alt="Ảnh đang gửi"
+                              className="max-h-48 w-auto object-cover"
+                            />
+                          </div>
+                        )}
+                        {previewMediaUrl && q.mediaType === 'VIDEO' && (
+                          <div className="mb-1 max-w-[85%] overflow-hidden rounded border border-primary/40 bg-black">
+                            <video src={previewMediaUrl} muted playsInline className="max-h-44 w-full" />
+                          </div>
+                        )}
+                        {q.content && (
+                          <div
+                            className="max-w-[82%] px-3 py-1.5 text-xs leading-relaxed whitespace-pre-wrap break-words bg-primary/70 text-on-primary"
+                            style={{ borderRadius: '10px 10px 2px 10px' }}
+                          >
+                            {q.content}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-1.5 mt-0.5 px-1 text-[10px]">
+                          {q.status === 'sending' ? (
+                            <span className="inline-flex items-center gap-1 text-outline">
+                              <Clock size={10} className="animate-pulse" />
+                              <span>{isOnline ? 'Đang gửi...' : 'Đang chờ mạng...'}</span>
+                            </span>
+                          ) : (
+                            <>
+                              <span className="text-rose-600 font-medium">
+                                {q.errorMsg || 'Gửi thất bại'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleRetryQueued(q.localId)}
+                                className="inline-flex items-center gap-0.5 text-primary font-bold hover:underline cursor-pointer"
+                              >
+                                <RotateCw size={10} /> Thử lại
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveQueued(q.localId)}
+                                className="text-outline hover:text-rose-600 cursor-pointer"
+                              >
+                                Xóa
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
-                    )}
-
-                    {m.content && (
-                      <div
-                        className={`max-w-[82%] px-3 py-1.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
-                          m.fromMe
-                            ? 'bg-primary text-on-primary'
-                            : 'bg-surface-container-lowest border border-outline-variant/60 text-on-surface'
-                        }`}
-                        style={{
-                          borderRadius: m.fromMe
-                            ? '10px 10px 2px 10px'
-                            : '10px 10px 10px 2px',
-                        }}
-                      >
-                        {m.content}
-                      </div>
-                    )}
-
-                    <span className="text-[9px] text-outline mt-0.5 px-1 font-mono">
-                      {formatMsgTime(m.createdAt)}
-                    </span>
-                  </div>
-                ))
+                    );
+                  })}
+                </>
               )}
             </div>
 
@@ -468,13 +923,13 @@ function MiniChatWindow({
               </div>
             )}
 
-            {/* Preview ảnh/video sắp gửi (gọn, không hiện dung lượng MB) */}
+            {/* Preview ảnh/video sắp gửi */}
             {pendingMedia && (
               <div className="px-2.5 py-2 bg-surface-container-low border-t border-outline-variant/60 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   {pendingMedia.mediaType === 'IMAGE' ? (
                     <img
-                      src={pendingMedia.url}
+                      src={pendingMedia.previewUrl}
                       alt="Preview"
                       className="w-11 h-11 rounded object-cover border border-outline-variant/60 shrink-0"
                     />
@@ -489,7 +944,12 @@ function MiniChatWindow({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPendingMedia(null)}
+                  onClick={() => {
+                    if (pendingMedia.previewUrl.startsWith('blob:')) {
+                      URL.revokeObjectURL(pendingMedia.previewUrl);
+                    }
+                    setPendingMedia(null);
+                  }}
                   aria-label="Gỡ tệp đính kèm"
                   className="p-1 text-outline hover:text-rose-600 cursor-pointer"
                 >
@@ -514,7 +974,7 @@ function MiniChatWindow({
               </div>
             )}
 
-            {/* Input bar: Media + Emoji + Text + Send */}
+            {/* Input bar */}
             <form
               onSubmit={handleSend}
               className="p-2 bg-surface-container-lowest border-t border-outline-variant/60 flex items-center gap-1"
@@ -528,7 +988,7 @@ function MiniChatWindow({
               />
               <button
                 type="button"
-                disabled={uploadingMedia || sending}
+                disabled={uploadingMedia}
                 onClick={() => fileInputRef.current?.click()}
                 aria-label="Gửi ảnh hoặc video"
                 title="Gửi ảnh / video"
@@ -562,18 +1022,18 @@ function MiniChatWindow({
                 onChange={(e) => setDraft(e.target.value)}
                 onFocus={markReadNow}
                 maxLength={1000}
-                placeholder="Nhắn tin..."
+                placeholder={isOnline ? 'Nhắn tin...' : 'Nhắn tin (sẽ tự gửi khi có mạng)...'}
                 className="flex-1 min-w-0 bg-surface-container-low border border-outline-variant/60 px-2.5 py-1.5 text-xs text-on-surface focus:outline-none focus:border-primary"
                 style={{ borderRadius: '4px' }}
               />
               <button
                 type="submit"
-                disabled={(!draft.trim() && !pendingMedia) || sending || uploadingMedia}
+                disabled={(!draft.trim() && !pendingMedia) || uploadingMedia}
                 aria-label="Gửi tin nhắn"
                 className="p-1.5 bg-primary text-on-primary hover:opacity-95 disabled:opacity-45 cursor-pointer shrink-0"
                 style={{ borderRadius: '4px' }}
               >
-                {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                <Send size={14} />
               </button>
             </form>
           </>
@@ -593,27 +1053,33 @@ function MiniChatWindow({
 }
 
 export default function MiniChatDock({
-  openFriends,
-  unreadByFriend,
-  expandSignalByFriend,
-  onCloseFriend,
+  openChats,
+  allFriends,
+  unreadByKey,
+  expandSignalByKey,
+  onCloseChat,
   onMarkedRead,
+  onRoomUpdated,
+  onRoomLeft,
 }: MiniChatDockProps) {
-  if (openFriends.length === 0) return null;
+  if (openChats.length === 0) return null;
 
   return createPortal(
     <div className="fixed bottom-0 right-4 sm:right-40 z-[170] flex items-end gap-3 pointer-events-none">
-      {openFriends.map((friend, idx) => (
+      {openChats.map((chat, idx) => (
         <div
-          key={friend.id}
+          key={chat.key}
           className={`pointer-events-auto ${idx > 0 ? 'hidden md:block' : ''}`}
         >
           <MiniChatWindow
-            friend={friend}
-            unreadCount={unreadByFriend[friend.id] || 0}
-            expandSignal={expandSignalByFriend[friend.id] || 0}
-            onClose={() => onCloseFriend(friend.id)}
+            target={chat}
+            allFriends={allFriends}
+            unreadCount={unreadByKey[chat.key] || 0}
+            expandSignal={expandSignalByKey[chat.key] || 0}
+            onClose={() => onCloseChat(chat.key)}
             onMarkedRead={onMarkedRead}
+            onRoomUpdated={onRoomUpdated}
+            onRoomLeft={onRoomLeft}
           />
         </div>
       ))}

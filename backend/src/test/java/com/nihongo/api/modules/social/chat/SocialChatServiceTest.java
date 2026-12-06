@@ -3,6 +3,7 @@ package com.nihongo.api.modules.social.chat;
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.storage.StorageService;
 import com.nihongo.api.modules.social.chat.SocialChatDtos.ChatMessageDto;
+import com.nihongo.api.modules.social.chat.SocialChatDtos.CreateChatRoomRequest;
 import com.nihongo.api.modules.social.friend.PresenceService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -64,5 +67,26 @@ class SocialChatServiceTest {
         assertEquals(99L, res.getId());
         assertEquals("IMAGE", res.getMediaType());
         assertEquals(validUrl, res.getMediaUrl());
+    }
+
+    @Test
+    void createRoom_requiresNameAndAcceptedFriends() {
+        assertThrows(BusinessException.class, () ->
+                service.createRoom(1L, new CreateChatRoomRequest("   ", List.of(2L)))
+        );
+        assertThrows(BusinessException.class, () ->
+                service.createRoom(1L, new CreateChatRoomRequest("Nhóm N3", List.of(1L)))
+        );
+        when(repository.areAcceptedFriends(1L, 3L)).thenReturn(false);
+        assertThrows(AccessDeniedException.class, () ->
+                service.createRoom(1L, new CreateChatRoomRequest("Nhóm N3", List.of(3L)))
+        );
+    }
+
+    @Test
+    void roomMessages_blocksNonMemberWith403() {
+        when(repository.isRoomMember(10L, 99L)).thenReturn(false);
+        assertThrows(AccessDeniedException.class, () -> service.listRoomMessages(99L, 10L, null, 30));
+        assertThrows(AccessDeniedException.class, () -> service.sendRoomMessage(99L, 10L, "Hi", null, null));
     }
 }
