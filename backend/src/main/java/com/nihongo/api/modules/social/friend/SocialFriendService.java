@@ -2,6 +2,8 @@ package com.nihongo.api.modules.social.friend;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
+import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.friend.SocialFriendDtos.*;
 import com.nihongo.api.modules.social.friend.SocialFriendRepository.FriendshipRow;
 import com.nihongo.api.modules.social.notification.SocialNotificationService;
@@ -26,6 +28,9 @@ public class SocialFriendService {
 
     @Autowired(required = false)
     private SocialNotificationService notificationService;
+
+    @Autowired(required = false)
+    private SocialRateLimiter rateLimiter;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -79,6 +84,13 @@ public class SocialFriendService {
     public void sendFriendRequest(Long requesterId, Long targetUserId) {
         if (targetUserId == null || requesterId.equals(targetUserId)) {
             throw new BusinessException("Không thể tự gửi lời mời kết bạn cho chính mình");
+        }
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "friend_req", requesterId,
+                    SocialSecurityLimits.RL_FRIEND_REQ_MAX, SocialSecurityLimits.RL_FRIEND_REQ_WINDOW_SEC,
+                    "Bạn đã gửi quá nhiều lời mời kết bạn hôm nay. Vui lòng thử lại vào ngày mai."
+            );
         }
         if (!repository.userExistsAndActive(targetUserId)) {
             throw new ResourceNotFoundException("Người dùng", targetUserId);
@@ -147,7 +159,12 @@ public class SocialFriendService {
         }
         Optional<FriendshipRow> existing = repository.findFriendshipBetween(currentUserId, targetUserId);
         if (existing.isPresent()) {
-            repository.updateFriendship(existing.get().id(), currentUserId, targetUserId, "BLOCKED");
+            FriendshipRow rel = existing.get();
+            // Không cho người bị chặn ghi đè requester_id để chiếm quyền gỡ chặn (chống Block Bypass)
+            if ("BLOCKED".equals(rel.status()) && !rel.requesterId().equals(currentUserId)) {
+                throw new AccessDeniedException("Không thể thay đổi trạng thái chặn hiện tại");
+            }
+            repository.updateFriendship(rel.id(), currentUserId, targetUserId, "BLOCKED");
         } else {
             repository.insertFriendship(currentUserId, targetUserId, "BLOCKED");
         }
@@ -188,6 +205,13 @@ public class SocialFriendService {
     public StudyGroupDto createGroup(Long creatorId, CreateGroupRequest req) {
         if (req == null || req.getName() == null || req.getName().trim().isEmpty()) {
             throw new BusinessException("Tên nhóm không được để trống");
+        }
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "study_group", creatorId,
+                    SocialSecurityLimits.RL_GROUP_CREATE_MAX, SocialSecurityLimits.RL_GROUP_CREATE_WINDOW_SEC,
+                    "Bạn tạo nhóm học tập quá nhanh. Vui lòng thử lại sau."
+            );
         }
         String name = req.getName().trim();
         if (name.length() > 120) {
@@ -233,22 +257,6 @@ public class SocialFriendService {
 
     private String validateOptionalSupabaseUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) return null;
-        String trimmed = rawUrl.trim();
-        URI uri;
-        try {
-            uri = URI.create(trimmed);
-        } catch (Exception e) {
-            throw new BusinessException("URL ảnh bìa không hợp lệ");
-        }
-        String allowedHost = null;
-        try {
-            allowedHost = URI.create(supabaseUrl.trim()).getHost();
-        } catch (Exception ignored) {}
-        if (!"https".equalsIgnoreCase(uri.getScheme())
-                || uri.getHost() == null
-                || (allowedHost != null && !uri.getHost().equalsIgnoreCase(allowedHost))) {
-            throw new BusinessException("Chỉ chấp nhận ảnh bìa đã tải lên hệ thống lưu trữ của NipponMaster");
-        }
-        return trimmed;
+        return SocialSecurityLimits.validateSupabasePublicUrl(rawUrl, supabaseUrl, "URL ảnh bìa", "social-media");
     }
 }

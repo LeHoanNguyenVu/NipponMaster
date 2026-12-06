@@ -45,8 +45,16 @@ public class ShortVideoRepository {
                 FROM social_short_videos v
                 JOIN users u ON u.id = v.author_id
                 WHERE v.status = 'ACTIVE'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM social_friendships fb
+                      WHERE fb.status = 'BLOCKED'
+                        AND ((fb.requester_id = ? AND fb.addressee_id = v.author_id)
+                          OR (fb.addressee_id = ? AND fb.requester_id = v.author_id))
+                  )
                 """);
         List<Object> params = new ArrayList<>();
+        params.add(viewerId);
+        params.add(viewerId);
 
         if (jlptTag != null && !jlptTag.isBlank()) {
             sql.append(" AND v.jlpt_tag = ? ");
@@ -90,6 +98,16 @@ public class ShortVideoRepository {
         if (list.isEmpty()) return Optional.empty();
         enrichLikedBatch(list, viewerId);
         return Optional.of(list.get(0));
+    }
+
+    public boolean isBlockedBetween(Long userA, Long userB) {
+        if (userA == null || userB == null || userA.equals(userB)) return false;
+        Integer cnt = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM social_friendships
+                WHERE status = 'BLOCKED'
+                  AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))
+                """, Integer.class, userA, userB, userB, userA);
+        return cnt != null && cnt > 0;
     }
 
     public Optional<VideoMeta> findVideoMeta(Long videoId) {

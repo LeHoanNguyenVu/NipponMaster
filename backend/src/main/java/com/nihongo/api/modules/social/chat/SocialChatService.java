@@ -4,10 +4,12 @@ import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.storage.StorageService;
 import com.nihongo.api.modules.social.chat.SocialChatDtos.*;
 import com.nihongo.api.modules.social.common.CursorPageDto;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits.DetectedMedia;
 import com.nihongo.api.modules.social.friend.PresenceService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -30,6 +32,9 @@ public class SocialChatService {
     private final SocialChatRepository repository;
     private final PresenceService presenceService;
     private final StorageService storageService;
+
+    @Autowired(required = false)
+    private SocialRateLimiter rateLimiter;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -69,6 +74,13 @@ public class SocialChatService {
             String rawMediaUrl
     ) {
         requireAcceptedFriend(senderId, friendId);
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "chat", senderId,
+                    SocialSecurityLimits.RL_CHAT_MAX, SocialSecurityLimits.RL_CHAT_WINDOW_SEC,
+                    "Bạn gửi tin nhắn quá nhanh. Vui lòng chậm lại giây lát."
+            );
+        }
         NormalizedMessage msg = validateMessagePayload(rawContent, rawMediaType, rawMediaUrl);
         return repository.insertMessage(senderId, friendId, msg.content(), msg.mediaType(), msg.mediaUrl());
     }
@@ -104,6 +116,13 @@ public class SocialChatService {
     public ChatRoomDto createRoom(Long creatorId, CreateChatRoomRequest req) {
         if (req == null || req.getName() == null || req.getName().trim().isEmpty()) {
             throw new BusinessException("Tên nhóm chat không được để trống");
+        }
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "chat_room", creatorId,
+                    SocialSecurityLimits.RL_GROUP_CREATE_MAX, SocialSecurityLimits.RL_GROUP_CREATE_WINDOW_SEC,
+                    "Bạn tạo nhóm chat quá nhanh. Vui lòng thử lại sau."
+            );
         }
         String name = req.getName().trim();
         if (name.length() > MAX_ROOM_NAME_LENGTH) {
@@ -144,6 +163,9 @@ public class SocialChatService {
         if (!repository.areAcceptedFriends(actorId, targetUserId)) {
             throw new AccessDeniedException("Chỉ có thể thêm người đã kết bạn vào nhóm chat");
         }
+        if (!repository.isRoomMember(roomId, targetUserId) && repository.countRoomMembers(roomId) >= MAX_ROOM_MEMBERS) {
+            throw new BusinessException("Nhóm chat đã đạt tối đa " + MAX_ROOM_MEMBERS + " thành viên");
+        }
         repository.addRoomMember(roomId, targetUserId);
         return listRooms(actorId).stream()
                 .filter(r -> r.getId().equals(roomId))
@@ -173,6 +195,13 @@ public class SocialChatService {
             String rawMediaUrl
     ) {
         requireRoomMember(roomId, senderId);
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "chat", senderId,
+                    SocialSecurityLimits.RL_CHAT_MAX, SocialSecurityLimits.RL_CHAT_WINDOW_SEC,
+                    "Bạn gửi tin nhắn quá nhanh. Vui lòng chậm lại giây lát."
+            );
+        }
         NormalizedMessage msg = validateMessagePayload(rawContent, rawMediaType, rawMediaUrl);
         return repository.insertRoomMessage(roomId, senderId, msg.content(), msg.mediaType(), msg.mediaUrl());
     }
@@ -189,8 +218,23 @@ public class SocialChatService {
         if (file == null || file.isEmpty()) {
             throw new BusinessException("Vui lòng chọn ảnh hoặc video để gửi");
         }
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "chat_media", userId,
+                    SocialSecurityLimits.RL_MEDIA_UPLOAD_MAX, SocialSecurityLimits.RL_MEDIA_UPLOAD_WINDOW_SEC,
+                    "Bạn gửi ảnh/video quá nhanh. Vui lòng thử lại sau ít phút."
+            );
+        }
         String contentTypeHint = file.getContentType() != null ? file.getContentType().toLowerCase(Locale.ROOT) : "";
         boolean looksLikeVideo = contentTypeHint.startsWith("video/");
+        boolean looksLikeImage = contentTypeHint.startsWith("image/");
+
+        if (looksLikeImage && file.getSize() > SocialSecurityLimits.MAX_IMAGE_BYTES) {
+            throw new BusinessException("Dung lượng ảnh vượt quá giới hạn 5MB");
+        }
+        if (file.getSize() > SocialSecurityLimits.MAX_VIDEO_BYTES) {
+            throw new BusinessException("Dung lượng video vượt quá giới hạn 30MB");
+        }
 
         byte[] bytes;
         try {
@@ -205,6 +249,12 @@ public class SocialChatService {
                 String path = SocialSecurityLimits.buildSafeStoragePath("chat", userId, detected.extension());
                 String url = storageService.uploadPublicFile(videoBucket, path, bytes, detected.contentType());
                 return new UploadedChatMediaDto(url, "VIDEO", detected.contentType(), bytes.length);
+            }
+            if (looksLikeImage) {
+                DetectedMedia detected = SocialSecurityLimits.detectValidImage(bytes);
+                String path = SocialSecurityLimits.buildSafeStoragePath("chat", userId, detected.extension());
+                String url = storageService.uploadPublicFile(imageBucket, path, bytes, detected.contentType());
+                return new UploadedChatMediaDto(url, "IMAGE", detected.contentType(), bytes.length);
             }
             try {
                 DetectedMedia detected = SocialSecurityLimits.detectValidImage(bytes);
@@ -263,22 +313,8 @@ public class SocialChatService {
     }
 
     private String validateSupabaseMediaUrl(String rawUrl) {
-        String trimmed = rawUrl.trim();
-        URI uri;
-        try {
-            uri = URI.create(trimmed);
-        } catch (Exception e) {
-            throw new BusinessException("URL tệp đính kèm không hợp lệ");
-        }
-        String allowedHost = null;
-        try {
-            allowedHost = URI.create(supabaseUrl.trim()).getHost();
-        } catch (Exception ignored) {}
-        if (!"https".equalsIgnoreCase(uri.getScheme())
-                || uri.getHost() == null
-                || (allowedHost != null && !uri.getHost().equalsIgnoreCase(allowedHost))) {
-            throw new BusinessException("Chỉ chấp nhận ảnh/video đã tải lên hệ thống lưu trữ của NipponMaster");
-        }
-        return trimmed;
+        return SocialSecurityLimits.validateSupabasePublicUrl(
+                rawUrl, supabaseUrl, "URL tệp đính kèm", imageBucket, videoBucket
+        );
     }
 }

@@ -172,6 +172,14 @@ public class SocialChatRepository {
         return cnt != null && cnt > 0;
     }
 
+    public int countRoomMembers(Long roomId) {
+        Integer cnt = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM social_chat_room_members WHERE room_id = ?",
+                Integer.class, roomId
+        );
+        return cnt != null ? cnt : 0;
+    }
+
     public Long insertRoom(String name, Long creatorId, List<Long> memberIds) {
         Long roomId = jdbc.queryForObject("""
                 INSERT INTO social_chat_rooms (name, creator_id)
@@ -324,12 +332,16 @@ public class SocialChatRepository {
     public CursorPageDto<ChatMessageDto> findRoomMessages(Long userId, Long roomId, Long cursor, int limit) {
         StringBuilder sql = new StringBuilder("""
                 SELECT m.id, m.room_id, m.sender_id, u.full_name AS sender_name, u.avatar_url AS sender_avatar,
-                       m.content, m.media_type, m.media_url, m.created_at
+                       m.content, m.media_type, m.media_url, m.created_at,
+                       (m.sender_id = ? OR m.id <= COALESCE(rm.last_read_message_id, 0)) AS is_read
                 FROM social_chat_room_messages m
                 JOIN users u ON u.id = m.sender_id
+                LEFT JOIN social_chat_room_members rm ON rm.room_id = m.room_id AND rm.user_id = ?
                 WHERE m.room_id = ?
                 """);
         List<Object> params = new ArrayList<>();
+        params.add(userId);
+        params.add(userId);
         params.add(roomId);
         if (cursor != null) {
             sql.append(" AND m.id < ? ");
@@ -347,7 +359,7 @@ public class SocialChatRepository {
                 .content(rs.getString("content"))
                 .mediaType(rs.getString("media_type"))
                 .mediaUrl(rs.getString("media_url"))
-                .read(true)
+                .read(rs.getBoolean("is_read"))
                 .fromMe(rs.getLong("sender_id") == userId)
                 .createdAt(rs.getObject("created_at", OffsetDateTime.class))
                 .build(), params.toArray());

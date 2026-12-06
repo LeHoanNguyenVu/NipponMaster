@@ -53,6 +53,12 @@ public final class SocialSecurityLimits {
     public static final long RL_FRIEND_REQ_WINDOW_SEC = 86400L; // 30 lời mời / ngày
     public static final int RL_REPORT_MAX = 10;
     public static final long RL_REPORT_WINDOW_SEC = 3600L;    // 10 báo cáo / giờ
+    public static final int RL_MEDIA_UPLOAD_MAX = 20;
+    public static final long RL_MEDIA_UPLOAD_WINDOW_SEC = 600L; // 20 ảnh/media / 10 phút
+    public static final int RL_STORY_MAX = 5;
+    public static final long RL_STORY_WINDOW_SEC = 86400L;    // 5 story / ngày
+    public static final int RL_GROUP_CREATE_MAX = 5;
+    public static final long RL_GROUP_CREATE_WINDOW_SEC = 3600L; // 5 nhóm / giờ
 
     public record DetectedMedia(String extension, String contentType) {
     }
@@ -104,6 +110,54 @@ public final class SocialSecurityLimits {
             return new DetectedMedia("webm", "video/webm");
         }
         throw new BusinessException("Chỉ hỗ trợ video định dạng MP4 hoặc WebM hợp lệ");
+    }
+
+    /**
+     * Xác thực URL ảnh/video trỏ đúng Supabase Storage public bucket của hệ thống (fail-closed).
+     */
+    public static String validateSupabasePublicUrl(
+            String rawUrl,
+            String supabaseBaseUrl,
+            String errorLabel,
+            String... allowedBuckets
+    ) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            throw new BusinessException(errorLabel + " không hợp lệ");
+        }
+        String trimmed = rawUrl.trim();
+        java.net.URI uri;
+        java.net.URI baseUri;
+        try {
+            uri = java.net.URI.create(trimmed);
+            baseUri = (supabaseBaseUrl == null || supabaseBaseUrl.isBlank()) ? null : java.net.URI.create(supabaseBaseUrl.trim());
+        } catch (Exception e) {
+            throw new BusinessException(errorLabel + " không đúng định dạng");
+        }
+        String allowedHost = baseUri != null ? baseUri.getHost() : null;
+        if (allowedHost == null || allowedHost.isBlank()
+                || !"https".equalsIgnoreCase(uri.getScheme())
+                || uri.getUserInfo() != null
+                || uri.getHost() == null
+                || !uri.getHost().equalsIgnoreCase(allowedHost)) {
+            throw new BusinessException("Chỉ chấp nhận tệp đã tải lên hệ thống lưu trữ của NipponMaster");
+        }
+        String path = uri.getPath();
+        if (path == null || path.contains("..")) {
+            throw new BusinessException("Đường dẫn tệp lưu trữ không hợp lệ");
+        }
+        if (allowedBuckets != null && allowedBuckets.length > 0) {
+            boolean matchesBucket = false;
+            for (String b : allowedBuckets) {
+                if (b != null && !b.isBlank() && path.startsWith("/storage/v1/object/public/" + b + "/")) {
+                    matchesBucket = true;
+                    break;
+                }
+            }
+            if (!matchesBucket) {
+                throw new BusinessException("Tệp không thuộc kho lưu trữ hợp lệ của NipponMaster");
+            }
+        }
+        return trimmed;
     }
 
     /**

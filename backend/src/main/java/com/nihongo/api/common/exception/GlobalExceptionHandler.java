@@ -2,6 +2,7 @@ package com.nihongo.api.common.exception;
 
 import com.nihongo.api.common.dto.ApiResponse;
 import com.nihongo.api.modules.ai.core.AiRateLimitException;
+import com.nihongo.api.modules.social.common.SocialRateLimitException;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -26,6 +27,15 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AiRateLimitException.class)
     public ResponseEntity<ApiResponse<Void>> handleAiRateLimit(AiRateLimitException ex) {
         log.warn("AI rate limit triggered: {}", ex.getMessage());
+        return ResponseEntity
+                .status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
+                .body(ApiResponse.error(ex.getMessage()));
+    }
+
+    @ExceptionHandler(SocialRateLimitException.class)
+    public ResponseEntity<ApiResponse<Void>> handleSocialRateLimit(SocialRateLimitException ex) {
+        log.warn("Social rate limit triggered: {}", ex.getMessage());
         return ResponseEntity
                 .status(HttpStatus.TOO_MANY_REQUESTS)
                 .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))

@@ -77,4 +77,15 @@ class SocialFriendServiceTest {
         UpdateProfileRequest bad = new UpdateProfileRequest("https://evil.example/cover.png", "Bio", "N3");
         assertThrows(BusinessException.class, () -> service.updateOwnProfile(1L, bad));
     }
+
+    @Test
+    void blockUser_preventsBlockedUserFromHijackingBlockRow() {
+        when(repository.userExistsAndActive(1L)).thenReturn(true);
+        // User 1 đã chặn User 2 -> User 2 không được ghi đè requester_id để tự gỡ chặn
+        when(repository.findFriendshipBetween(2L, 1L))
+                .thenReturn(Optional.of(new FriendshipRow(99L, 1L, 2L, "BLOCKED")));
+
+        assertThrows(AccessDeniedException.class, () -> service.blockUser(2L, 1L));
+        verify(repository, never()).updateFriendship(anyLong(), eq(2L), eq(1L), anyString());
+    }
 }

@@ -11,6 +11,7 @@ import AntiCheatConsole from './admin/AntiCheatConsole';
 import RetentionCampaignConsole from './admin/RetentionCampaignConsole';
 import AiTelemetryConsole from './admin/AiTelemetryConsole';
 import ReadingManagementConsole from './admin/ReadingManagementConsole';
+import SocialModerationConsole from './admin/SocialModerationConsole';
 import { adminDashboardApi, type AdminOverviewData } from '../api/adminDashboardApi';
 
 interface DashboardAdminProps {
@@ -48,9 +49,9 @@ class TabErrorBoundary extends Component<{ resetKey: string; children: ReactNode
   }
 }
 
-type AdminTabId = 'overview' | 'users' | 'subscriptions' | 'enterprise' | 'security' | 'retention' | 'ai' | 'reading';
+type AdminTabId = 'overview' | 'users' | 'subscriptions' | 'enterprise' | 'security' | 'retention' | 'ai' | 'reading' | 'social';
 const ADMIN_TABS: ReadonlySet<string> = new Set<AdminTabId>([
-  'overview', 'users', 'subscriptions', 'enterprise', 'security', 'retention', 'ai', 'reading',
+  'overview', 'users', 'subscriptions', 'enterprise', 'security', 'retention', 'ai', 'reading', 'social',
 ]);
 
 function parseAdminTabFromHash(hash: string): AdminTabId {
@@ -188,6 +189,7 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
             { id: 'retention', label: '📩 Tự Động Hóa Retention', icon: MailCheck },
             { id: 'ai', label: '🤖 Giám Sát AI & RAG', icon: Bot },
             { id: 'reading', label: '📰 Quản Lý Luyện Đọc', icon: Newspaper },
+            { id: 'social', label: '💬 Kiểm Duyệt Cộng Đồng', icon: ShieldCheck },
           ].map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -535,6 +537,13 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
       {activeTab === 'reading' && (
         <div className="animate-fade-in">
           <ReadingManagementConsole />
+        </div>
+      )}
+
+      {/* TAB 9: SOCIAL COMMUNITY MODERATION CONSOLE */}
+      {activeTab === 'social' && (
+        <div className="animate-fade-in">
+          <SocialModerationConsole />
         </div>
       )}
       </TabErrorBoundary>

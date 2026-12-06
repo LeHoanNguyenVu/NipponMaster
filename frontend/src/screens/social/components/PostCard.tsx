@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
   BookOpen,
   Bookmark,
   CheckCircle2,
+  Flag,
   Globe,
   Loader2,
   MessageCircle,
@@ -23,6 +24,7 @@ import { useSocialStore } from '../../../store/useSocialStore';
 import { formatRelativeTime } from '../../reading/components/NewspaperVisual';
 import CommentSection from './CommentSection';
 import ImageLightboxModal from './ImageLightboxModal';
+import ReportModal from './ReportModal';
 
 interface PostCardProps {
   post: SocialPost;
@@ -71,9 +73,30 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
   const [showComments, setShowComments] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [showReportModal, setShowReportModal] = useState(false);
   const [votingOption, setVotingOption] = useState<number | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showMenu) return;
+    const onOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setShowMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowMenu(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [showMenu]);
 
   // Furigana toggle
   const [showFurigana, setShowFurigana] = useState(false);
@@ -108,6 +131,7 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
   const handleSaveEdit = async () => {
     if (!editContent.trim() || savingEdit) return;
     setSavingEdit(true);
+    setActionError(null);
     try {
       await updatePost(post.id, {
         content: editContent.trim(),
@@ -117,6 +141,8 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
       });
       setIsEditing(false);
       setShowFurigana(false);
+    } catch (err: any) {
+      setActionError(err?.response?.data?.message || 'Không thể lưu chỉnh sửa bài viết.');
     } finally {
       setSavingEdit(false);
     }
@@ -125,7 +151,12 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
   const handleDelete = async () => {
     setShowMenu(false);
     if (!window.confirm('Bạn có chắc muốn xóa bài viết này?')) return;
-    await deletePost(post.id);
+    setActionError(null);
+    try {
+      await deletePost(post.id);
+    } catch (err: any) {
+      setActionError(err?.response?.data?.message || 'Không thể xóa bài viết lúc này.');
+    }
   };
 
   const activeReaction = post.myReaction ? REACTION_META[post.myReaction] : null;
@@ -228,7 +259,7 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
         </div>
 
         {/* Right actions: Furigana + Menu */}
-        <div className="flex items-center gap-1 shrink-0 relative">
+        <div ref={menuRef} className="flex items-center gap-1 shrink-0 relative">
           {canShowFurigana && !isEditing && (
             <button
               type="button"
@@ -273,7 +304,7 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
                 <Bookmark size={13} />
                 <span>{post.saved ? 'Bỏ lưu bài viết' : 'Lưu bài viết'}</span>
               </button>
-              {post.owner && (
+              {post.owner ? (
                 <>
                   <button
                     type="button"
@@ -296,6 +327,18 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
                     <span>Xóa bài viết</span>
                   </button>
                 </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    setShowReportModal(true);
+                  }}
+                  className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-rose-500/10 text-rose-600 cursor-pointer"
+                >
+                  <Flag size={13} />
+                  <span>Báo cáo bài viết</span>
+                </button>
               )}
             </div>
           )}
@@ -386,7 +429,7 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
                   summary.correctOptionIdx !== undefined &&
                   summary.correctOptionIdx !== opt.idx;
                 const disabled =
-                  votingOption !== null || (summary.quizMode && hasVoted && !isMyChoice);
+                  votingOption !== null || (summary.quizMode && hasVoted);
 
                 return (
                   <button
@@ -450,6 +493,10 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
 
             {pollError && <p className="text-[11px] text-rose-600 font-medium">{pollError}</p>}
           </div>
+        )}
+
+        {actionError && (
+          <p className="mt-2 text-xs text-rose-600 font-medium">{actionError}</p>
         )}
 
         {/* Shared Learning Resource Card (Bài báo Luyện Đọc / Kanji / Ngữ pháp) */}
@@ -691,6 +738,15 @@ export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }
           index={lightboxIdx}
           onChangeIndex={setLightboxIdx}
           onClose={() => setLightboxIdx(null)}
+        />
+      )}
+
+      {showReportModal && (
+        <ReportModal
+          targetType="POST"
+          targetId={post.id}
+          targetLabel="bài viết"
+          onClose={() => setShowReportModal(false)}
         />
       )}
     </article>

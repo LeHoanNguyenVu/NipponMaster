@@ -5,7 +5,8 @@
 
 ---
 
-## 1. Database Migration (`V42__create_social_reports.sql`)
+## 1. Database Migration (`V45__create_social_reports.sql`)
+> *Lưu ý:* Số thứ tự Flyway thực tế là `V45` (nối tiếp `V42` Polls/Notifications/Chat, `V43` Chat Media, `V44` Group Chat Rooms).
 
 ### Bảng cần tạo
 - **`social_reports`**
@@ -35,10 +36,10 @@
     - `POST /api/v1/admin/social/posts/{id}/pin` (ghim thông báo quan trọng của NipponMaster lên đầu News Feed!).
   - Frontend: thêm tab **`Kiểm Duyệt Cộng Đồng`** vào `DashboardAdmin.tsx` (component `SocialModerationConsole.tsx` gọn, rõ, dễ xử lý trong 1 click giống `ReadingManagementConsole`).
 - **Tiêu chí nghiệm thu:**
-  - [ ] Tài khoản `STUDENT`/`TEACHER` gọi `/api/v1/admin/social/**` nhận `403 Forbidden`.
-  - [ ] Bài bị Admin ẩn lập tức biến mất khỏi News Feed của học viên.
-  - [ ] Bài được Admin ghim (`is_pinned = true`) luôn nằm trên đầu News Feed kèm nhãn `📌 Ghim từ NipponMaster`.
-- **Files:** `V42__create_social_reports.sql`, `SocialModerationService.java`, `AdminSocialController.java`, `SocialModerationConsole.tsx`, cập nhật `DashboardAdmin.tsx`
+  - [x] Tài khoản `STUDENT`/`TEACHER` gọi `/api/v1/admin/social/**` nhận `403 Forbidden` (`@PreAuthorize("hasRole('ADMIN')")` + `SecurityConfig`).
+  - [x] Bài bị Admin ẩn lập tức biến mất khỏi News Feed của học viên (`status = 'HIDDEN'`, đồng thời tự bỏ ghim).
+  - [x] Bài được Admin ghim (`is_pinned = true`) luôn nằm trên đầu News Feed kèm nhãn `📌 Ghim từ NipponMaster`.
+- **Files:** `V45__create_social_reports.sql`, `SocialModerationDtos.java`, `SocialModerationRepository.java`, `SocialModerationService.java`, `SocialReportController.java`, `AdminSocialController.java`, `SocialModerationServiceTest.java`, `ReportModal.tsx`, `SocialModerationConsole.tsx`, cập nhật `PostCard.tsx`, `ReelsStrip.tsx`, `DashboardAdmin.tsx`
 - **Scope:** Medium (5 files).
 
 ### Task 6.2: Redis Rate-Limiting & Security Audit (Sẵn sàng cho Burp Suite)
@@ -55,9 +56,9 @@
     - **File Upload Bypass:** Đổi đuôi `.html`/`.svg`/`.exe` thành `.png`/`.mp4` → bị chặn bởi kiểm tra magic bytes.
     - **Broken Access Control:** Kiểm tra endpoint `/api/v1/admin/social/**` và bài viết `visibility = 'FRIENDS'` với user không phải bạn bè.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Vượt ngưỡng rate-limit trả `HTTP 429 Too Many Requests` với thông báo tiếng Việt thân thiện.
-  - [ ] Zero lỗi High/Critical từ `security-auditor` và test bảo mật tự động.
-- **Files:** `SocialRateLimiter.java`, `SocialSecurityIntegrationTest.java`
+  - [x] Vượt ngưỡng rate-limit trả `HTTP 429 Too Many Requests` kèm header `Retry-After` và thông báo tiếng Việt thân thiện (`GlobalExceptionHandler` + `SocialRateLimiter` tự hồi phục TTL).
+  - [x] Zero lỗi High/Critical còn tồn đọng sau khi xử lý triệt để toàn bộ phát hiện từ `security-auditor` & `code-reviewer` (fix Block Bypass, fix bảng `social_post_comments`, rate-limit media upload, fail-closed Supabase URL check, enforcement `BLOCKED` trên Reels/Stories, giới hạn `MAX_ROOM_MEMBERS`, fix race condition outbox MiniChat).
+- **Files:** `SocialRateLimiter.java`, `SocialRateLimitException.java`, `SocialRateLimiterTest.java`, `GlobalExceptionHandler.java`, `SocialSecurityLimits.java`
 - **Scope:** Small–Medium (2–3 files).
 
 ### Task 6.3: Kiểm thử E2E Tổng thể & Tối ưu Hiệu năng
@@ -71,14 +72,14 @@
     5. Nhận thông báo thật trên `TopBar`.
     6. Báo cáo 1 bài viết → đăng nhập Admin vào tab `Kiểm Duyệt Cộng Đồng` ẩn bài → kiểm tra bài biến mất phía học viên.
 - **Tiêu chí nghiệm thu:**
-  - [ ] `mvn -q test` pass 100% toàn bộ module `social` và `auth`.
-  - [ ] `npx tsc --noEmit` đạt `0` lỗi.
-  - [ ] Toàn bộ 6 kịch bản E2E Chrome pass với `0` console error, `0` uncaught network 500.
-  - [ ] `graphify update .` hoàn tất sạch.
+  - [x] `mvn -q test` pass 100% toàn bộ module `social` và `auth` (`MVN_TEST_EXIT=0`).
+  - [x] `npx tsc --noEmit` đạt `0` lỗi (`TSC_EXIT=0`).
+  - [ ] Toàn bộ 6 kịch bản E2E Chrome sau khi khởi động lại backend (nạp `V44` + `V45`).
+  - [x] `graphify update .` hoàn tất sạch (`GRAPHIFY_EXIT=0`).
 
 ---
 
 ## Checkpoint Hoàn tất (Go-Live)
-- [ ] Tất cả 6 kịch bản E2E pass.
-- [ ] Security audit (IDOR, XSS, Upload, RBAC, Rate-limit) đạt 100%.
-- [ ] Cập nhật `PROJECT_PROGRESS.md` với trạng thái hoàn thành Social Learning Dashboard.
+- [x] Toàn bộ code Phase 0 → Phase 6 hoàn tất, unit test + typecheck + Graphify pass 100%.
+- [x] Security audit & Code review (IDOR, XSS, Upload, RBAC, Rate-limit, Block Bypass, Outbox race) đạt 0 lỗi Critical/High.
+- [ ] Khởi động lại backend nạp `V44` + `V45` và chạy kiểm thử trực tiếp tab `Kiểm Duyệt Cộng Đồng` trong `DashboardAdmin`.

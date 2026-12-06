@@ -5,6 +5,7 @@ import com.nihongo.api.common.exception.ResourceNotFoundException;
 import com.nihongo.api.modules.reading.article.dto.ReadingArticleDtos.TokenDto;
 import com.nihongo.api.modules.reading.article.service.JapaneseTokenizer;
 import com.nihongo.api.modules.social.common.CursorPageDto;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.notification.SocialNotificationService;
 import com.nihongo.api.modules.social.post.SocialPostDtos.*;
@@ -37,6 +38,9 @@ public class SocialPostService {
     @Autowired(required = false)
     private SocialNotificationService notificationService;
 
+    @Autowired(required = false)
+    private SocialRateLimiter rateLimiter;
+
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
 
@@ -67,6 +71,13 @@ public class SocialPostService {
     public PostResponseDto createPost(Long authorId, CreatePostRequest req) {
         if (req == null) {
             throw new BusinessException("Dữ liệu bài viết không được để trống");
+        }
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "post", authorId,
+                    SocialSecurityLimits.RL_POST_MAX, SocialSecurityLimits.RL_POST_WINDOW_SEC,
+                    "Bạn đăng bài quá nhanh. Vui lòng thử lại sau vài phút."
+            );
         }
         String content = normalizeContent(req.getContent(), SocialSecurityLimits.MAX_POST_LENGTH, "Nội dung bài viết");
         String postType = normalizeEnum(req.getPostType(), VALID_POST_TYPES, "TEXT", "Loại bài viết");
@@ -169,6 +180,13 @@ public class SocialPostService {
 
     @Transactional
     public CommentDto createComment(Long postId, Long authorId, boolean isAdmin, CreateCommentRequest req) {
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "comment", authorId,
+                    SocialSecurityLimits.RL_COMMENT_MAX, SocialSecurityLimits.RL_COMMENT_WINDOW_SEC,
+                    "Bạn bình luận quá nhanh. Vui lòng chờ giây lát."
+            );
+        }
         PostMeta postMeta = requireVisibleActivePost(postId, authorId, isAdmin);
         String content = normalizeContent(req != null ? req.getContent() : null, SocialSecurityLimits.MAX_COMMENT_LENGTH, "Nội dung bình luận");
 
@@ -301,7 +319,29 @@ public class SocialPostService {
             }
             return clean;
         }
-        return rawMeta != null ? rawMeta : Map.of();
+        if ("RESOURCE_SHARE".equals(postType) && rawMeta != null) {
+            Map<String, Object> clean = new LinkedHashMap<>();
+            copyShortString(rawMeta, clean, "resourceType", 32);
+            copyShortString(rawMeta, clean, "title", 200);
+            copyShortString(rawMeta, clean, "subtitle", 240);
+            copyShortString(rawMeta, clean, "jlptLevel", 16);
+            Object rid = rawMeta.get("resourceId");
+            if (rid instanceof Number || (rid instanceof String s && s.length() <= 64)) {
+                clean.put("resourceId", rid);
+            }
+            return clean;
+        }
+        return Map.of();
+    }
+
+    private static void copyShortString(Map<String, Object> src, Map<String, Object> dst, String key, int maxLen) {
+        Object val = src.get(key);
+        if (val != null) {
+            String s = String.valueOf(val).trim();
+            if (!s.isEmpty()) {
+                dst.put(key, s.length() > maxLen ? s.substring(0, maxLen) : s);
+            }
+        }
     }
 
     private String normalizeContent(String raw, int maxLen, String label) {
@@ -338,24 +378,14 @@ public class SocialPostService {
         if (rawList.size() > SocialSecurityLimits.MAX_POST_IMAGES) {
             throw new BusinessException("Mỗi bài viết chỉ được đính kèm tối đa " + SocialSecurityLimits.MAX_POST_IMAGES + " ảnh");
         }
-        String allowedHost = extractHost(supabaseUrl);
         List<MediaItemDto> clean = new ArrayList<>(rawList.size());
         for (MediaItemDto item : rawList) {
             if (item == null || item.getUrl() == null || item.getUrl().isBlank()) {
                 throw new BusinessException("URL hình ảnh không hợp lệ");
             }
-            String url = item.getUrl().trim();
-            URI uri;
-            try {
-                uri = URI.create(url);
-            } catch (Exception e) {
-                throw new BusinessException("URL hình ảnh không đúng định dạng");
-            }
-            if (!"https".equalsIgnoreCase(uri.getScheme())
-                    || uri.getHost() == null
-                    || (allowedHost != null && !uri.getHost().equalsIgnoreCase(allowedHost))) {
-                throw new BusinessException("Chỉ chấp nhận ảnh đã tải lên hệ thống lưu trữ của NipponMaster");
-            }
+            String url = SocialSecurityLimits.validateSupabasePublicUrl(
+                    item.getUrl(), supabaseUrl, "URL hình ảnh", "social-media"
+            );
             clean.add(MediaItemDto.builder()
                     .url(url)
                     .width(item.getWidth())

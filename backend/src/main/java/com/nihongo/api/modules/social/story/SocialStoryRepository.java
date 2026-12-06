@@ -104,6 +104,16 @@ public class SocialStoryRepository {
         );
     }
 
+    public boolean isBlockedBetween(Long userA, Long userB) {
+        if (userA == null || userB == null || userA.equals(userB)) return false;
+        Integer cnt = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM social_friendships
+                WHERE status = 'BLOCKED'
+                  AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))
+                """, Integer.class, userA, userB, userB, userA);
+        return cnt != null && cnt > 0;
+    }
+
     public int markViewed(Long storyId, Long viewerId) {
         jdbc.update("""
                 INSERT INTO social_story_views (story_id, viewer_id)

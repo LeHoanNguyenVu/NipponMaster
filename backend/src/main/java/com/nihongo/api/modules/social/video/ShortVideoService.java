@@ -6,6 +6,7 @@ import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
 import com.nihongo.api.common.storage.StorageService;
 import com.nihongo.api.modules.social.common.CursorPageDto;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits.DetectedMedia;
 import com.nihongo.api.modules.social.notification.SocialNotificationService;
@@ -44,6 +45,9 @@ public class ShortVideoService {
     @Autowired(required = false)
     private SocialNotificationService notificationService;
 
+    @Autowired(required = false)
+    private SocialRateLimiter rateLimiter;
+
     @Value("${social.video.bucket:social-videos}")
     private String videoBucket = "social-videos";
 
@@ -73,6 +77,13 @@ public class ShortVideoService {
     ) {
         if (videoFile == null || videoFile.isEmpty()) {
             throw new BusinessException("Vui lòng chọn tệp video ngắn (MP4 hoặc WebM)");
+        }
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "video", authorId,
+                    SocialSecurityLimits.RL_VIDEO_MAX, SocialSecurityLimits.RL_VIDEO_WINDOW_SEC,
+                    "Bạn tải video lên quá nhanh (tối đa 3 video mỗi 30 phút). Vui lòng thử lại sau."
+            );
         }
         if (videoFile.getSize() > SocialSecurityLimits.MAX_VIDEO_BYTES) {
             throw new BusinessException("Dung lượng video vượt quá giới hạn 30MB");
@@ -139,7 +150,7 @@ public class ShortVideoService {
 
     @Transactional
     public VideoViewResultDto recordView(Long videoId, Long userId) {
-        VideoMeta meta = requireActiveVideo(videoId);
+        VideoMeta meta = requireVisibleActiveVideo(videoId, userId);
         String dedupKey = SocialSecurityLimits.REDIS_VIDEO_VIEW_PREFIX + videoId + ":" + userId;
         boolean shouldIncrement = true;
         try {
@@ -161,7 +172,7 @@ public class ShortVideoService {
 
     @Transactional
     public VideoLikeResultDto toggleLike(Long videoId, Long userId) {
-        VideoMeta meta = requireActiveVideo(videoId);
+        VideoMeta meta = requireVisibleActiveVideo(videoId, userId);
         VideoLikeResultDto result = repository.toggleLike(videoId, userId);
         if (result.liked() && notificationService != null) {
             notificationService.notifySafely(meta.authorId(), userId, "VIDEO_LIKE", "VIDEO", videoId, null);
@@ -171,14 +182,21 @@ public class ShortVideoService {
 
     @Transactional(readOnly = true)
     public CursorPageDto<VideoCommentDto> listComments(Long videoId, Long viewerId, boolean isAdmin, Long cursor, Integer limit) {
-        VideoMeta meta = requireActiveVideo(videoId);
+        VideoMeta meta = isAdmin ? requireActiveVideo(videoId) : requireVisibleActiveVideo(videoId, viewerId);
         int safeLimit = SocialSecurityLimits.clampPageLimit(limit != null ? limit : 20);
         return repository.findComments(videoId, meta.authorId(), viewerId, isAdmin, cursor, safeLimit);
     }
 
     @Transactional
     public VideoCommentDto addComment(Long videoId, Long userId, boolean isAdmin, String rawContent) {
-        VideoMeta meta = requireActiveVideo(videoId);
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "comment", userId,
+                    SocialSecurityLimits.RL_COMMENT_MAX, SocialSecurityLimits.RL_COMMENT_WINDOW_SEC,
+                    "Bạn bình luận quá nhanh. Vui lòng chờ giây lát."
+            );
+        }
+        VideoMeta meta = isAdmin ? requireActiveVideo(videoId) : requireVisibleActiveVideo(videoId, userId);
         String content = validateRequiredText(rawContent, SocialSecurityLimits.MAX_VIDEO_COMMENT_LENGTH, "Nội dung bình luận");
         VideoCommentDto created = repository.insertComment(videoId, meta.authorId(), userId, content, isAdmin);
         if (notificationService != null) {
@@ -203,6 +221,14 @@ public class ShortVideoService {
                 .orElseThrow(() -> new ResourceNotFoundException("Short video", videoId));
         if (!"ACTIVE".equals(meta.status())) {
             throw new ResourceNotFoundException("Short video", videoId);
+        }
+        return meta;
+    }
+
+    private VideoMeta requireVisibleActiveVideo(Long videoId, Long viewerId) {
+        VideoMeta meta = requireActiveVideo(videoId);
+        if (!meta.authorId().equals(viewerId) && repository.isBlockedBetween(viewerId, meta.authorId())) {
+            throw new AccessDeniedException("Bạn không có quyền tương tác với thước phim này");
         }
         return meta;
     }
@@ -251,6 +277,14 @@ public class ShortVideoService {
             List<SubtitleCueDto> parsed = objectMapper.readValue(json, new TypeReference<>() {});
             if (parsed.size() > 30) {
                 throw new BusinessException("Tối đa 30 dòng phụ đề cho mỗi video ngắn");
+            }
+            for (SubtitleCueDto cue : parsed) {
+                if (cue.getTextJa() != null && cue.getTextJa().length() > 200) {
+                    cue.setTextJa(cue.getTextJa().substring(0, 200));
+                }
+                if (cue.getTextVi() != null && cue.getTextVi().length() > 200) {
+                    cue.setTextVi(cue.getTextVi().substring(0, 200));
+                }
             }
             return parsed;
         } catch (BusinessException be) {

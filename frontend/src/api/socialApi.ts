@@ -117,6 +117,75 @@ export interface ChatRoom {
   unreadCount: number;
 }
 
+export type ReportTargetType = 'POST' | 'COMMENT' | 'VIDEO' | 'STORY';
+export type ReportReason = 'SPAM' | 'INAPPROPRIATE' | 'HARASSMENT' | 'MISINFORMATION' | 'OTHER';
+
+export interface SocialReportItem {
+  id: number;
+  reporterId: number;
+  reporterName: string;
+  targetType: ReportTargetType | string;
+  targetId: number;
+  targetAuthorId?: number | null;
+  targetAuthorName?: string | null;
+  targetPreview?: string | null;
+  reason: ReportReason | string;
+  detail?: string | null;
+  status: 'PENDING' | 'RESOLVED_HIDDEN' | 'DISMISSED' | string;
+  reviewedBy?: number | null;
+  reviewedAt?: string | null;
+  createdAt: string;
+}
+
+export interface ModerationStats {
+  pendingReports: number;
+  resolvedHidden: number;
+  dismissedReports: number;
+  activePosts: number;
+  activeVideos: number;
+}
+
+export interface AdminSocialPostSummary {
+  id: number;
+  authorId: number;
+  authorName: string;
+  authorRole?: string | null;
+  postType: string;
+  contentPreview: string;
+  jlptTag?: string | null;
+  reactionCount: number;
+  commentCount: number;
+  pinned: boolean;
+  status: string;
+  createdAt: string;
+}
+
+export interface AdminTargetDetail {
+  targetType: ReportTargetType | string;
+  targetId: number;
+  status: string;
+  authorId: number;
+  authorName: string;
+  authorAvatarUrl?: string | null;
+  authorRole?: string | null;
+  authorJlptLevel?: string | null;
+  title?: string | null;
+  content?: string | null;
+  postType?: string | null;
+  jlptTag?: string | null;
+  visibility?: string | null;
+  pinned: boolean;
+  imageUrls: string[];
+  videoUrl?: string | null;
+  thumbnailUrl?: string | null;
+  pollOptions: string[];
+  parentPostPreview?: string | null;
+  reactionCount: number;
+  commentCount: number;
+  viewCount: number;
+  createdAt: string;
+}
+
 export interface UploadedChatMedia {
   url: string;
   mediaType: 'IMAGE' | 'VIDEO';
@@ -757,5 +826,54 @@ export const socialApi = {
 
   async markRoomRead(roomId: number): Promise<void> {
     await axiosClient.put(`/social/chat/rooms/${roomId}/read`);
+  },
+
+  // --- Phase 6: Reports & Admin Moderation ---
+
+  async submitReport(payload: {
+    targetType: ReportTargetType;
+    targetId: number;
+    reason: ReportReason;
+    detail?: string;
+  }): Promise<{ reportId: number }> {
+    const res = await axiosClient.post('/social/reports', payload);
+    return unwrap<{ reportId: number }>(res);
+  },
+
+  async adminGetModerationStats(): Promise<ModerationStats> {
+    const res = await axiosClient.get('/admin/social/stats');
+    return unwrap<ModerationStats>(res);
+  },
+
+  async adminListReports(status = 'PENDING', limit = 40): Promise<SocialReportItem[]> {
+    const res = await axiosClient.get('/admin/social/reports', { params: { status, limit } });
+    return unwrap<SocialReportItem[]>(res) || [];
+  },
+
+  async adminHideReportTarget(reportId: number): Promise<void> {
+    await axiosClient.post(`/admin/social/reports/${reportId}/hide`);
+  },
+
+  async adminDismissReport(reportId: number): Promise<void> {
+    await axiosClient.post(`/admin/social/reports/${reportId}/dismiss`);
+  },
+
+  async adminListRecentPosts(limit = 30): Promise<AdminSocialPostSummary[]> {
+    const res = await axiosClient.get('/admin/social/posts', { params: { limit } });
+    return unwrap<AdminSocialPostSummary[]>(res) || [];
+  },
+
+  async adminTogglePinPost(postId: number): Promise<{ postId: number; pinned: boolean }> {
+    const res = await axiosClient.post(`/admin/social/posts/${postId}/pin`);
+    return unwrap<{ postId: number; pinned: boolean }>(res);
+  },
+
+  async adminHidePost(postId: number): Promise<void> {
+    await axiosClient.post(`/admin/social/posts/${postId}/hide`);
+  },
+
+  async adminGetTargetDetail(targetType: string, targetId: number): Promise<AdminTargetDetail> {
+    const res = await axiosClient.get(`/admin/social/targets/${targetType}/${targetId}`);
+    return unwrap<AdminTargetDetail>(res);
   },
 };

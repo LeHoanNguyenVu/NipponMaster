@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
+  Flag,
   Heart,
   Loader2,
   MessageCircle,
@@ -20,6 +21,7 @@ import { socialApi, type ShortVideo, type VideoComment } from '../../../api/soci
 import { useAuthStore, resolveUserAvatar } from '../../../store/useAuthStore';
 import { formatRelativeTime } from '../../reading/components/NewspaperVisual';
 import UploadShortVideoModal from './UploadShortVideoModal';
+import ReportModal from './ReportModal';
 
 const FALLBACK_VIDEOS: ShortVideo[] = [
   {
@@ -64,6 +66,7 @@ export default function ReelsStrip() {
   const [loading, setLoading] = useState(true);
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
   const [showUpload, setShowUpload] = useState(false);
+  const [reportingVideoId, setReportingVideoId] = useState<number | null>(null);
 
   const [muted, setMuted] = useState(false);
   const [showSubs, setShowSubs] = useState(true);
@@ -388,6 +391,15 @@ export default function ReelsStrip() {
         />
       )}
 
+      {reportingVideoId !== null && (
+        <ReportModal
+          targetType="VIDEO"
+          targetId={reportingVideoId}
+          targetLabel="thước phim"
+          onClose={() => setReportingVideoId(null)}
+        />
+      )}
+
       {/* Fullscreen Portal Reels Viewer Modal */}
       {activeVideo &&
         activeIdx !== null &&
@@ -553,6 +565,18 @@ export default function ReelsStrip() {
                     className="w-9 h-9 rounded-full bg-black/55 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
                   >
                     <Trash2 size={15} />
+                  </button>
+                )}
+
+                {!activeVideo.owner && activeVideo.id > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setReportingVideoId(activeVideo.id)}
+                    title="Báo cáo thước phim"
+                    aria-label="Báo cáo thước phim"
+                    className="w-9 h-9 rounded-full bg-black/55 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <Flag size={14} />
                   </button>
                 )}
               </div>

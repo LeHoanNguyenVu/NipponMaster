@@ -2,10 +2,12 @@ package com.nihongo.api.modules.social.story;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.post.SocialPostDtos.AuthorDto;
 import com.nihongo.api.modules.social.story.SocialStoryRepository.StoryMeta;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -23,6 +25,9 @@ public class SocialStoryService {
     private static final Set<String> VALID_THEMES = Set.of("WASHI_CRIMSON", "MATCHA_ZEN", "INDIGO_NIGHT", "SAKURA_DAWN");
 
     private final SocialStoryRepository repository;
+
+    @Autowired(required = false)
+    private SocialRateLimiter rateLimiter;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -62,6 +67,13 @@ public class SocialStoryService {
         if (req == null) {
             throw new BusinessException("Dữ liệu tin 24h không được để trống");
         }
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit(
+                    "story", authorId,
+                    SocialSecurityLimits.RL_STORY_MAX, SocialSecurityLimits.RL_STORY_WINDOW_SEC,
+                    "Bạn đã đăng tối đa 5 tin 24h trong hôm nay."
+            );
+        }
         String type = (req.storyType() == null || req.storyType().isBlank())
                 ? "STREAK_CHECKIN"
                 : req.storyType().trim().toUpperCase(Locale.ROOT);
@@ -83,7 +95,8 @@ public class SocialStoryService {
                 ? "WASHI_CRIMSON"
                 : req.bgTheme().trim().toUpperCase(Locale.ROOT);
 
-        Long id = repository.insertStory(authorId, type, caption, imageUrl, bgTheme, req.metadata());
+        Map<String, Object> safeMeta = sanitizeStoryMetadata(req.metadata());
+        Long id = repository.insertStory(authorId, type, caption, imageUrl, bgTheme, safeMeta);
         return repository.findStoryById(id, authorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tin 24h", id));
     }
@@ -94,6 +107,9 @@ public class SocialStoryService {
                 .orElseThrow(() -> new ResourceNotFoundException("Tin 24h", storyId));
         if (meta.expiresAt() != null && meta.expiresAt().isBefore(OffsetDateTime.now())) {
             throw new ResourceNotFoundException("Tin 24h đã hết hạn");
+        }
+        if (!meta.authorId().equals(viewerId) && repository.isBlockedBetween(viewerId, meta.authorId())) {
+            throw new AccessDeniedException("Bạn không có quyền xem tin 24h này");
         }
         int viewCount = repository.markViewed(storyId, viewerId);
         return Map.of("storyId", storyId, "viewCount", viewCount, "viewedByMe", true);
@@ -109,24 +125,23 @@ public class SocialStoryService {
         repository.deleteStory(storyId);
     }
 
+    private Map<String, Object> sanitizeStoryMetadata(Map<String, Object> raw) {
+        if (raw == null || raw.isEmpty()) return Map.of();
+        Map<String, Object> clean = new LinkedHashMap<>();
+        if (raw.get("streakDays") instanceof Number n) {
+            clean.put("streakDays", Math.max(0, Math.min(n.intValue(), 10000)));
+        }
+        if (raw.get("levelDisplay") != null) {
+            String lv = String.valueOf(raw.get("levelDisplay")).trim();
+            if (!lv.isEmpty()) {
+                clean.put("levelDisplay", lv.length() > 32 ? lv.substring(0, 32) : lv);
+            }
+        }
+        return clean;
+    }
+
     private String validateOptionalSupabaseUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) return null;
-        String trimmed = rawUrl.trim();
-        URI uri;
-        try {
-            uri = URI.create(trimmed);
-        } catch (Exception e) {
-            throw new BusinessException("URL ảnh tin 24h không hợp lệ");
-        }
-        String allowedHost = null;
-        try {
-            allowedHost = URI.create(supabaseUrl.trim()).getHost();
-        } catch (Exception ignored) {}
-        if (!"https".equalsIgnoreCase(uri.getScheme())
-                || uri.getHost() == null
-                || (allowedHost != null && !uri.getHost().equalsIgnoreCase(allowedHost))) {
-            throw new BusinessException("Chỉ chấp nhận ảnh đã tải lên hệ thống lưu trữ của NipponMaster");
-        }
-        return trimmed;
+        return SocialSecurityLimits.validateSupabasePublicUrl(rawUrl, supabaseUrl, "URL ảnh tin 24h", "social-media");
     }
 }

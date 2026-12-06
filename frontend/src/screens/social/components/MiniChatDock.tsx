@@ -77,7 +77,8 @@ function isRetryableNetworkError(err: any): boolean {
   if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
   if (!err?.response) return true; // ERR_NETWORK, timeout, server unreachable
   const status = Number(err.response.status || 0);
-  return status === 0 || status === 408 || status === 429 || status >= 500;
+  // Không auto-retry 429 (rate-limit) để tránh bão request; chỉ auto-retry lỗi mạng / 408 / 5xx
+  return status === 0 || status === 408 || status >= 500;
 }
 
 function outboxStorageKey(userId: number | undefined, chatKey: string): string {
@@ -177,6 +178,60 @@ function MiniChatWindow({
   const pendingQueueRef = useRef<QueuedChatMessage[]>(pendingQueue);
   const pendingFilesRef = useRef<Map<string, File>>(new Map());
   const flushingRef = useRef<boolean>(false);
+  const isMountedRef = useRef<boolean>(true);
+  const hasLoadedHistoryRef = useRef<boolean>(false);
+  const currentUserIdRef = useRef<number | undefined>(currentUserId);
+  const pendingMediaRef = useRef<PendingAttachment | null>(pendingMedia);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (pendingMediaRef.current?.previewUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(pendingMediaRef.current.previewUrl);
+      }
+      for (const q of pendingQueueRef.current) {
+        if (q.localPreviewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(q.localPreviewUrl);
+        }
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    pendingMediaRef.current = pendingMedia;
+  }, [pendingMedia]);
+
+  // Helper đồng bộ duy nhất cho Ref + localStorage + State (tránh race duplicate & giữ bền kể cả khi unmount)
+  const mutateQueue = useCallback(
+    (updater: (prev: QueuedChatMessage[]) => QueuedChatMessage[]) => {
+      const next = updater(pendingQueueRef.current);
+      pendingQueueRef.current = next;
+      if (currentUserIdRef.current) {
+        saveOutbox(currentUserIdRef.current, chatKey, next);
+      }
+      if (isMountedRef.current) {
+        setPendingQueue(next);
+      }
+      return next;
+    },
+    [chatKey]
+  );
+
+  // Nạp lại outbox nếu currentUserId hydrate sau mount mà không ghi đè xóa dữ liệu đã lưu
+  useEffect(() => {
+    const prevId = currentUserIdRef.current;
+    currentUserIdRef.current = currentUserId;
+    if (!prevId && currentUserId) {
+      const stored = loadOutbox(currentUserId, chatKey);
+      if (stored.length > 0) {
+        mutateQueue((curr) => {
+          const existingIds = new Set(curr.map((c) => c.localId));
+          return [...stored.filter((s) => !existingIds.has(s.localId)), ...curr];
+        });
+      }
+    }
+  }, [currentUserId, chatKey, mutateQueue]);
 
   useEffect(() => {
     onMarkedReadRef.current = onMarkedRead;
@@ -193,11 +248,6 @@ function MiniChatWindow({
   useEffect(() => {
     targetRef.current = target;
   }, [target]);
-
-  useEffect(() => {
-    pendingQueueRef.current = pendingQueue;
-    saveOutbox(currentUserId, chatKey, pendingQueue);
-  }, [pendingQueue, currentUserId, chatKey]);
 
   const scrollToBottom = useCallback((smooth = false) => {
     requestAnimationFrame(() => {
@@ -235,13 +285,13 @@ function MiniChatWindow({
     if (flushingRef.current) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
-    const sendingItems = pendingQueueRef.current.filter((it) => it.status === 'sending');
-    if (sendingItems.length === 0) return;
-
     flushingRef.current = true;
     try {
-      for (const item of sendingItems) {
+      while (true) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) break;
+        const item = pendingQueueRef.current.find((it) => it.status === 'sending');
+        if (!item) break;
+
         const currentTarget = targetRef.current;
         try {
           let mediaUrl = item.mediaUrl || null;
@@ -251,6 +301,18 @@ function MiniChatWindow({
             const uploaded = await socialApi.uploadChatMedia(queuedFile);
             mediaUrl = uploaded.url;
             mediaType = uploaded.mediaType;
+            // Lưu ngay URL đã upload vào item để nếu bước send fail thì lần retry sau không upload lại 30MB
+            pendingFilesRef.current.delete(item.localId);
+            if (item.localPreviewUrl?.startsWith('blob:')) {
+              URL.revokeObjectURL(item.localPreviewUrl);
+            }
+            mutateQueue((prev) =>
+              prev.map((q) =>
+                q.localId === item.localId
+                  ? { ...q, mediaUrl, mediaType, localPreviewUrl: null }
+                  : q
+              )
+            );
           }
 
           const mediaPayload =
@@ -269,21 +331,22 @@ function MiniChatWindow({
                   mediaPayload
                 );
 
-          // Thành công -> thay bong bóng "Đang gửi..." bằng tin nhắn thật từ server
-          setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
-          setPendingQueue((prev) => prev.filter((q) => q.localId !== item.localId));
+          // Thành công -> cập nhật đồng bộ localStorage + xóa khỏi hàng đợi ngay cả khi component đã unmount
+          mutateQueue((prev) => prev.filter((q) => q.localId !== item.localId));
           pendingFilesRef.current.delete(item.localId);
           if (item.localPreviewUrl?.startsWith('blob:')) {
             URL.revokeObjectURL(item.localPreviewUrl);
           }
-          setError(null);
+          if (isMountedRef.current) {
+            setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
+            setError(null);
+          }
         } catch (err: any) {
           if (isRetryableNetworkError(err)) {
-            // Giữ nguyên trạng thái "Đang gửi..." và dừng vòng lặp để giữ đúng thứ tự FIFO khi có mạng lại
             break;
           }
           const msg = err?.response?.data?.message || 'Không thể gửi tin nhắn này.';
-          setPendingQueue((prev) =>
+          mutateQueue((prev) =>
             prev.map((q) =>
               q.localId === item.localId ? { ...q, status: 'failed', errorMsg: msg } : q
             )
@@ -293,7 +356,7 @@ function MiniChatWindow({
     } finally {
       flushingRef.current = false;
     }
-  }, []);
+  }, [mutateQueue]);
 
   // Theo dõi trạng thái mạng online/offline + tự flush outbox định kỳ
   useEffect(() => {
@@ -341,7 +404,8 @@ function MiniChatWindow({
         for (const m of page.items) map.set(m.id, m);
         return Array.from(map.values()).sort((a, b) => a.id - b.id);
       });
-      if (isInitial) {
+      if (isInitial || !hasLoadedHistoryRef.current) {
+        hasLoadedHistoryRef.current = true;
         setHasMore(page.hasMore);
         setNextCursor(page.nextCursor);
       }
@@ -370,6 +434,7 @@ function MiniChatWindow({
   // shortcut: polling 4s when chat window is open; upgrade to STOMP WebSocket above 500 concurrent users
   useEffect(() => {
     setLoading(true);
+    hasLoadedHistoryRef.current = false;
     prevLastItemKeyRef.current = null;
     stickToBottomRef.current = true;
     fetchLatest(true);
@@ -408,11 +473,15 @@ function MiniChatWindow({
     if (minimized || loading || lastItemKey === null) return;
     const isFirstPaint = prevLastItemKeyRef.current === null;
     if (isFirstPaint || lastItemKey !== prevLastItemKeyRef.current) {
-      stickToBottomRef.current = true;
-      scrollToBottom(!isFirstPaint);
+      const isOwnLatest =
+        pendingQueue.length > 0 || (messages.length > 0 && messages[messages.length - 1].fromMe);
+      if (isFirstPaint || stickToBottomRef.current || isOwnLatest) {
+        stickToBottomRef.current = true;
+        scrollToBottom(!isFirstPaint);
+      }
       prevLastItemKeyRef.current = lastItemKey;
     }
-  }, [lastItemKey, minimized, loading, scrollToBottom]);
+  }, [lastItemKey, minimized, loading, scrollToBottom, pendingQueue.length, messages]);
 
   useEffect(() => {
     if (!minimized && !loading) {
@@ -464,6 +533,9 @@ function MiniChatWindow({
 
     const mediaType: 'IMAGE' | 'VIDEO' = isVideo ? 'VIDEO' : 'IMAGE';
     const localUrl = URL.createObjectURL(file);
+    if (pendingMediaRef.current?.previewUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(pendingMediaRef.current.previewUrl);
+    }
     setError(null);
 
     // Nếu đang mất mạng -> giữ file cục bộ để chờ mạng có lại sẽ tự upload & gửi
@@ -513,25 +585,22 @@ function MiniChatWindow({
     }
 
     // Đưa ngay vào bong bóng "Đang gửi..." giống Messenger, xóa ô nhập ngay lập tức
-    const nextQueue = [...pendingQueueRef.current, queued];
-    pendingQueueRef.current = nextQueue;
-    setPendingQueue(nextQueue);
+    mutateQueue((prev) => [...prev, queued]);
     setDraft('');
     setPendingMedia(null);
     setShowEmojiPicker(false);
     setError(null);
     markReadNow();
 
-    // Bắt đầu gửi ngay nếu đang có mạng (nếu mất mạng sẽ ở trạng thái "Đang gửi..." cho tới khi có mạng lại)
     flushOutbox();
   };
 
   const handleRetryQueued = (localId: string) => {
-    const nextQueue = pendingQueueRef.current.map((q) =>
-      q.localId === localId ? { ...q, status: 'sending' as const, errorMsg: undefined } : q
+    mutateQueue((prev) =>
+      prev.map((q) =>
+        q.localId === localId ? { ...q, status: 'sending' as const, errorMsg: undefined } : q
+      )
     );
-    pendingQueueRef.current = nextQueue;
-    setPendingQueue(nextQueue);
     flushOutbox();
   };
 
@@ -541,7 +610,7 @@ function MiniChatWindow({
       URL.revokeObjectURL(targetItem.localPreviewUrl);
     }
     pendingFilesRef.current.delete(localId);
-    setPendingQueue((prev) => prev.filter((q) => q.localId !== localId));
+    mutateQueue((prev) => prev.filter((q) => q.localId !== localId));
   };
 
   const handleInsertEmoji = (emoji: string) => {
