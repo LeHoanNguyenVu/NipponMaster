@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Check, Clock, Hash, Newspaper, UserPlus, Users, X } from 'lucide-react';
+import { ArrowRight, Check, Clock, Hash, MessageCircle, Newspaper, UserPlus, Users, X } from 'lucide-react';
 import type { ScreenType } from '../../../App';
 import type { ReadingArticleCard } from '../../../api/readingApi';
 import type { FriendUser, SocialAuthor } from '../../../api/socialApi';
@@ -9,9 +9,11 @@ interface RightSocialRailProps {
   activeJlpt: string | null;
   friends: FriendUser[];
   incomingRequests: FriendUser[];
+  unreadByFriend: Record<number, number>;
   onSelectJlpt: (jlpt: string | null) => void;
   onOpenFriends: () => void;
   onSelectAuthor: (author: SocialAuthor) => void;
+  onOpenChat: (friend: FriendUser) => void;
   onAcceptRequest: (userId: number) => Promise<void>;
   onDeclineRequest: (userId: number) => Promise<void>;
   onNavigate: (screen: ScreenType) => void;
@@ -34,9 +36,11 @@ export default function RightSocialRail({
   activeJlpt,
   friends,
   incomingRequests,
+  unreadByFriend,
   onSelectJlpt,
   onOpenFriends,
   onSelectAuthor,
+  onOpenChat,
   onAcceptRequest,
   onDeclineRequest,
   onNavigate,
@@ -260,11 +264,11 @@ export default function RightSocialRail({
         ) : (
           <ul className="space-y-1">
             {sortedFriends.map((f) => (
-              <li key={f.id}>
+              <li key={f.id} className="flex items-center gap-1 group">
                 <button
                   type="button"
                   onClick={() => onSelectAuthor(toAuthor(f))}
-                  className="w-full flex items-center gap-2.5 px-2 py-1.5 hover:bg-surface-container transition-colors cursor-pointer text-left"
+                  className="flex-1 min-w-0 flex items-center gap-2.5 px-2 py-1.5 hover:bg-surface-container transition-colors cursor-pointer text-left"
                   style={{ borderRadius: '4px' }}
                 >
                   <div className="relative shrink-0">
@@ -291,6 +295,22 @@ export default function RightSocialRail({
                       {f.jlptLevel || 'N5'} · {f.online ? 'Đang hoạt động' : 'Ngoại tuyến'}
                     </p>
                   </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenChat(f)}
+                  aria-label={`Nhắn tin cho ${f.fullName}`}
+                  title="Nhắn tin 1-1"
+                  className="relative p-1.5 text-outline hover:text-primary hover:bg-primary/10 transition-colors cursor-pointer shrink-0"
+                  style={{ borderRadius: '4px' }}
+                >
+                  <MessageCircle size={15} />
+                  {(unreadByFriend[f.id] || 0) > 0 && (
+                    <span
+                      aria-label={`${unreadByFriend[f.id]} tin nhắn chưa đọc`}
+                      className="absolute top-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-rose-600 ring-2 ring-surface-container-lowest"
+                    />
+                  )}
                 </button>
               </li>
             ))}

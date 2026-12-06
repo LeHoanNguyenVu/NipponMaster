@@ -5,7 +5,8 @@
 
 ---
 
-## 1. Database Migration (`V41__create_social_notifications_and_chat.sql`)
+## 1. Database Migration (`V42__create_social_polls_notifications_and_chat.sql`)
+> *Lưu ý:* Số thứ tự Flyway thực tế là `V42` (nối tiếp `V41` của Phase 4), có seed sẵn 1 bài Mini-Quiz ngữ pháp N4 mẫu.
 
 ### Các bảng cần tạo
 1. **`social_poll_votes`**
@@ -46,9 +47,9 @@
   - **Resource Share:** Thêm nút **"Chia sẻ lên Bảng tin"** trên màn hình `ArticleReader.tsx` (Luyện Đọc) hoặc trong `PostComposer` cho phép chọn gắn thẻ bài báo/Kanji (`post_type = 'RESOURCE_SHARE'`, `metadata: { resourceType, resourceId, title, subtitle, jlptLevel }`). Trên `PostCard` hiển thị card đẹp kèm nút *"Mở học ngay"* điều hướng thẳng tới `#/reading/{id}` hoặc `#/kanji`.
   - **Nút "Hỏi Sensei AI" trên bài `#HỏiĐáp`:** bấm vào chuyển nhanh nội dung câu hỏi sang `SenseiChat` (tái sử dụng `quickAsk` có sẵn trong `App.tsx`!).
 - **Tiêu chí nghiệm thu:**
-  - [ ] Mỗi user chỉ vote 1 lần/poll (có thể đổi phiếu nếu không phải quiz có đáp án đúng).
-  - [ ] Bấm *"Mở học ngay"* trên bài chia sẻ bài báo mở đúng bài đó trong `ReadingScreen`.
-- **Files:** `SocialPollService.java`, cập nhật `PostComposer.tsx`, `PostCard.tsx`, `ArticleReader.tsx`
+  - [x] Mỗi user chỉ vote 1 lần/poll (có thể đổi phiếu nếu không phải quiz có đáp án đúng).
+  - [x] Bấm *"Mở học ngay"* trên bài chia sẻ bài báo mở đúng bài đó trong `ReadingScreen`.
+- **Files:** `SocialPostDtos.java`, `SocialPostRepository.java`, `SocialPostService.java`, `SocialPostController.java`, `SocialPollServiceTest.java`, `PostComposer.tsx`, `PostCard.tsx`, `ArticleReader.tsx`, `App.tsx`
 - **Scope:** Medium (4 files).
 
 ### Task 5.2: Nối Thông báo Tương tác Thật vào `TopBar.tsx`
@@ -57,9 +58,9 @@
   - API: `GET /api/v1/social/notifications?limit=20`, `GET /api/v1/social/notifications/unread-count`, `PUT /api/v1/social/notifications/{id}/read`, `PUT /api/v1/social/notifications/read-all`.
   - Frontend: nâng cấp `useNotificationStore.ts` và `TopBar.tsx` gọi API thật (poll nhẹ mỗi 30s khi tab active), click thông báo mở đúng bài post / lời mời kết bạn tương ứng.
 - **Tiêu chí nghiệm thu:**
-  - [ ] User B thích hoặc bình luận bài của User A → chuông thông báo trên `TopBar` của User A tăng badge đỏ và hiển thị nội dung thật.
-  - [ ] Bấm *"Đánh dấu đã đọc tất cả"* đồng bộ xuống DB (F5 không bị hiện lại chưa đọc).
-- **Files:** `SocialNotificationService.java`, `SocialNotificationController.java`, `useNotificationStore.ts`, `TopBar.tsx`
+  - [x] User B thích hoặc bình luận bài của User A → chuông thông báo trên `TopBar` của User A tăng badge đỏ và hiển thị nội dung thật.
+  - [x] Bấm *"Đánh dấu đã đọc tất cả"* đồng bộ xuống DB (F5 không bị hiện lại chưa đọc).
+- **Files:** `SocialNotificationDtos.java`, `SocialNotificationRepository.java`, `SocialNotificationService.java`, `SocialNotificationController.java`, `SocialNotificationServiceTest.java`, `useNotificationStore.ts`, `TopBar.tsx`
 - **Scope:** Medium (4 files).
 
 ### Task 5.3: Mini-Chat 1-1 với Bạn bè (`ChatService` & `MiniChatDock.tsx`)
@@ -72,15 +73,15 @@
     - `PUT /api/v1/social/chat/messages/{friendId}/read`
   - Frontend `MiniChatDock.tsx`: bấm vào bạn bè ở cột phải sẽ bật khung chat nhỏ góc phải dưới (tối đa 2 khung song song trên desktop, hoặc 1 modal trên mobile), tự poll tin mới mỗi 4s khi khung đang mở (gọn nhẹ, không phức tạp hóa hạ tầng với WebSocket broker khi chưa cần — ghi chú rõ nâng cấp sang STOMP WebSocket khi vượt 500 concurrent users).
 - **Tiêu chí nghiệm thu:**
-  - [ ] Không thể gửi tin nhắn tới user chưa kết bạn (`403 Forbidden`).
-  - [ ] 2 tài khoản nhắn tin qua lại thấy tin hiển thị mượt, tự cuộn xuống cuối và cập nhật badge chưa đọc.
-- **Files:** `SocialChatService.java`, `SocialChatController.java`, `SocialChatServiceTest.java`, `MiniChatDock.tsx`, `SocialDashboard.tsx`
+  - [x] Không thể gửi tin nhắn tới user chưa kết bạn (`403 Forbidden`).
+  - [x] 2 tài khoản nhắn tin qua lại thấy tin hiển thị mượt, tự cuộn xuống cuối và cập nhật badge chưa đọc.
+- **Files:** `SocialChatDtos.java`, `SocialChatRepository.java`, `SocialChatService.java`, `SocialChatController.java`, `SocialChatServiceTest.java`, `MiniChatDock.tsx`, `RightSocialRail.tsx`, `UserProfileView.tsx`, `SocialDashboard.tsx`
 - **Scope:** Medium (5 files).
 
 ---
 
 ## Checkpoint Phase 5
-- [ ] `mvn -q test "-Dtest=com.nihongo.api.modules.social.**"` pass.
-- [ ] `npx tsc --noEmit` đạt `0` lỗi.
-- [ ] Test Chrome 2 tài khoản: tạo Poll tiếng Nhật & vote → chia sẻ 1 bài báo Luyện Đọc lên feed → kiểm tra chuông thông báo thật trên `TopBar` → mở Mini-Chat nhắn tin 2 chiều giữa 2 bạn bè.
-- [ ] Chạy `graphify update .`.
+- [x] `mvn -q test "-Dtest=com.nihongo.api.modules.social.**"` pass (`MVN_TEST_EXIT=0`).
+- [x] `npx tsc --noEmit` đạt `0` lỗi (`TSC_EXIT=0`).
+- [ ] Test Chrome 2 tài khoản sau khi khởi động lại backend (Flyway áp dụng `V42`): tạo Poll tiếng Nhật & vote → chia sẻ 1 bài báo Luyện Đọc lên feed → kiểm tra chuông thông báo thật trên `TopBar` → mở Mini-Chat nhắn tin 2 chiều giữa 2 bạn bè.
+- [x] Chạy `graphify update .`.

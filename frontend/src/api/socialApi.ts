@@ -37,8 +37,78 @@ export interface SocialPost {
   myReaction?: ReactionType | null;
   saved: boolean;
   owner: boolean;
+  pollSummary?: PollSummary | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PollOptionResult {
+  idx: number;
+  text: string;
+  votes: number;
+  percent: number;
+}
+
+export interface PollSummary {
+  question?: string | null;
+  options: PollOptionResult[];
+  totalVotes: number;
+  myVoteOptionIdx?: number | null;
+  correctOptionIdx?: number | null;
+  quizMode: boolean;
+}
+
+export type SocialNotificationType =
+  | 'POST_REACTION'
+  | 'POST_COMMENT'
+  | 'COMMENT_REPLY'
+  | 'FRIEND_REQUEST'
+  | 'FRIEND_ACCEPTED'
+  | 'VIDEO_LIKE'
+  | 'VIDEO_COMMENT';
+
+export interface SocialNotificationItem {
+  id: number;
+  type: SocialNotificationType | string;
+  targetType?: string | null;
+  targetId?: number | null;
+  previewText?: string | null;
+  read: boolean;
+  createdAt: string;
+  actorId: number;
+  actorName: string;
+  actorAvatarUrl?: string | null;
+  actorJlptLevel?: string | null;
+}
+
+export interface ChatMessage {
+  id: number;
+  senderId: number;
+  receiverId: number;
+  content: string;
+  mediaType?: 'IMAGE' | 'VIDEO' | null;
+  mediaUrl?: string | null;
+  read: boolean;
+  fromMe: boolean;
+  createdAt: string;
+}
+
+export interface UploadedChatMedia {
+  url: string;
+  mediaType: 'IMAGE' | 'VIDEO';
+  contentType: string;
+  sizeBytes: number;
+}
+
+export interface ChatConversation {
+  friendId: number;
+  friendName: string;
+  friendAvatarUrl?: string | null;
+  friendJlptLevel?: string | null;
+  online: boolean;
+  lastMessage?: string | null;
+  lastMessageAt?: string | null;
+  unreadCount: number;
 }
 
 export interface SocialComment {
@@ -536,5 +606,78 @@ export const socialApi = {
 
   async deleteStory(storyId: number): Promise<void> {
     await axiosClient.delete(`/social/stories/${storyId}`);
+  },
+
+  // --- Phase 5: Polls, Real Notifications & 1-1 Friend Mini-Chat ---
+
+  async votePoll(postId: number, optionIdx: number): Promise<PollSummary> {
+    const res = await axiosClient.post(`/social/posts/${postId}/vote`, { optionIdx });
+    return unwrap<PollSummary>(res);
+  },
+
+  async listNotifications(limit = 20): Promise<SocialNotificationItem[]> {
+    const res = await axiosClient.get('/social/notifications', { params: { limit } });
+    return unwrap<SocialNotificationItem[]>(res) || [];
+  },
+
+  async getNotificationUnreadCount(): Promise<number> {
+    const res = await axiosClient.get('/social/notifications/unread-count');
+    const data = unwrap<{ unreadCount: number }>(res);
+    return data?.unreadCount ?? 0;
+  },
+
+  async markNotificationRead(notificationId: number): Promise<void> {
+    await axiosClient.put(`/social/notifications/${notificationId}/read`);
+  },
+
+  async markAllNotificationsRead(): Promise<void> {
+    await axiosClient.put('/social/notifications/read-all');
+  },
+
+  async listChatConversations(): Promise<ChatConversation[]> {
+    const res = await axiosClient.get('/social/chat/conversations');
+    return unwrap<ChatConversation[]>(res) || [];
+  },
+
+  async listChatMessages(
+    friendId: number,
+    cursor?: number | null,
+    limit = 30
+  ): Promise<CursorPage<ChatMessage>> {
+    const params: Record<string, number> = { limit };
+    if (cursor) params.cursor = cursor;
+    const res = await axiosClient.get(`/social/chat/messages/${friendId}`, { params });
+    const page = unwrap<CursorPage<ChatMessage>>(res);
+    return {
+      items: page?.items || [],
+      nextCursor: page?.nextCursor ?? null,
+      hasMore: Boolean(page?.hasMore),
+    };
+  },
+
+  async sendChatMessage(
+    friendId: number,
+    content: string,
+    media?: { mediaType: 'IMAGE' | 'VIDEO'; mediaUrl: string } | null
+  ): Promise<ChatMessage> {
+    const res = await axiosClient.post(`/social/chat/messages/${friendId}`, {
+      content,
+      mediaType: media?.mediaType ?? null,
+      mediaUrl: media?.mediaUrl ?? null,
+    });
+    return unwrap<ChatMessage>(res);
+  },
+
+  async uploadChatMedia(file: File): Promise<UploadedChatMedia> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await axiosClient.post('/social/chat/media', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return unwrap<UploadedChatMedia>(res);
+  },
+
+  async markChatRead(friendId: number): Promise<void> {
+    await axiosClient.put(`/social/chat/messages/${friendId}/read`);
   },
 };

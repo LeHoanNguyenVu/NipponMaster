@@ -4,7 +4,9 @@ import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
 import com.nihongo.api.modules.social.friend.SocialFriendDtos.*;
 import com.nihongo.api.modules.social.friend.SocialFriendRepository.FriendshipRow;
+import com.nihongo.api.modules.social.notification.SocialNotificationService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -21,6 +23,9 @@ public class SocialFriendService {
 
     private final SocialFriendRepository repository;
     private final PresenceService presenceService;
+
+    @Autowired(required = false)
+    private SocialNotificationService notificationService;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -91,12 +96,18 @@ public class SocialFriendService {
                 // Nếu đối phương đã gửi lời mời trước đó -> tự động chấp nhận kết bạn luôn!
                 if (rel.addresseeId().equals(requesterId)) {
                     repository.updateFriendship(rel.id(), rel.requesterId(), rel.addresseeId(), "ACCEPTED");
+                    if (notificationService != null) {
+                        notificationService.notifySafely(rel.requesterId(), requesterId, "FRIEND_ACCEPTED", "USER", requesterId, null);
+                    }
                     return;
                 }
                 throw new BusinessException("Bạn đã gửi lời mời kết bạn cho người này rồi");
             }
         }
         repository.insertFriendship(requesterId, targetUserId, "PENDING");
+        if (notificationService != null) {
+            notificationService.notifySafely(targetUserId, requesterId, "FRIEND_REQUEST", "USER", requesterId, null);
+        }
     }
 
     @Transactional
@@ -107,6 +118,9 @@ public class SocialFriendService {
             throw new AccessDeniedException("Bạn không có quyền chấp nhận lời mời kết bạn này");
         }
         repository.updateFriendship(rel.id(), rel.requesterId(), rel.addresseeId(), "ACCEPTED");
+        if (notificationService != null) {
+            notificationService.notifySafely(requesterId, currentUserId, "FRIEND_ACCEPTED", "USER", currentUserId, null);
+        }
     }
 
     @Transactional

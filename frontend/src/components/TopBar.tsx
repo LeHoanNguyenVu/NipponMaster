@@ -72,7 +72,7 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
   const { user, logout, updateUserAvatar, changePassword } = useAuthStore();
   const { activeTheme, setTheme } = useThemeStore();
   const { language } = useSettingsStore();
-  const { notifications, readIds, markAsRead, markAllAsRead } = useNotificationStore();
+  const { notifications, readIds, markAsRead, markAllAsRead, syncRemoteNotifications } = useNotificationStore();
 
   // Active Dropdowns & Modals
   const [activeDropdown, setActiveDropdown] = useState<'notifications' | 'avatar' | null>(null);
@@ -95,8 +95,23 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
 
   const containerRef = useRef<HTMLDivElement>(null);
 
+  // Đồng bộ thông báo tương tác thật từ backend mỗi 30s khi tab đang hiển thị
+  useEffect(() => {
+    if (!user?.id) return;
+    syncRemoteNotifications();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncRemoteNotifications();
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [user?.id, syncRemoteNotifications]);
+
   const handleNotificationClick = (item: NotificationItem) => {
     markAsRead(item.id);
+    if (item.targetHash) {
+      window.location.hash = item.targetHash;
+    }
     if (item.screen && onNavigate) {
       onNavigate(item.screen);
     }
@@ -294,7 +309,11 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
           {/* 2. Notifications Icon & Dropdown */}
           <div className="relative">
             <button 
-              onClick={() => setActiveDropdown(activeDropdown === 'notifications' ? null : 'notifications')}
+              onClick={() => {
+                const opening = activeDropdown !== 'notifications';
+                setActiveDropdown(opening ? 'notifications' : null);
+                if (opening) syncRemoteNotifications();
+              }}
               aria-label="Notifications"
               className={`p-2 border transition-all cursor-pointer relative ${
                 activeDropdown === 'notifications'
@@ -359,7 +378,15 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
                         }`}
                         style={{ borderRadius: '2px' }}
                       >
-                        <span className="text-2xl flex-shrink-0">{item.icon}</span>
+                        {item.avatarUrl ? (
+                          <img
+                            src={item.avatarUrl}
+                            alt=""
+                            className="w-8 h-8 rounded-full object-cover flex-shrink-0 border border-outline-variant/50"
+                          />
+                        ) : (
+                          <span className="text-2xl flex-shrink-0">{item.icon}</span>
+                        )}
                         <div className="flex-1 min-w-0 space-y-0.5">
                           <div className="flex items-center justify-between gap-1">
                             <p className="text-xs font-bold truncate font-serif">{item.title}</p>

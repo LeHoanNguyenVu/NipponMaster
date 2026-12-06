@@ -1,5 +1,17 @@
 import { useRef, useState } from 'react';
-import { Globe, HelpCircle, Image as ImageIcon, Loader2, NotebookPen, Send, Users, X } from 'lucide-react';
+import {
+  BarChart3,
+  Check,
+  Globe,
+  HelpCircle,
+  Image as ImageIcon,
+  Loader2,
+  NotebookPen,
+  Plus,
+  Send,
+  Users,
+  X,
+} from 'lucide-react';
 import { useAuthStore, resolveUserAvatar } from '../../../store/useAuthStore';
 import { useSocialStore } from '../../../store/useSocialStore';
 import { socialApi, type PostType, type PostVisibility, type SocialMediaItem, type SocialPost } from '../../../api/socialApi';
@@ -20,6 +32,8 @@ export default function PostComposer({ onPostCreated }: PostComposerProps) {
   const [jlptTag, setJlptTag] = useState<string>('');
   const [visibility, setVisibility] = useState<PostVisibility>('PUBLIC');
   const [images, setImages] = useState<SocialMediaItem[]>([]);
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+  const [correctOptionIdx, setCorrectOptionIdx] = useState<number | null>(null);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +86,23 @@ export default function PostComposer({ onPostCreated }: PostComposerProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!content.trim() || submitting || uploading) return;
+
+    let metadata: Record<string, unknown> | undefined;
+    if (postType === 'POLL') {
+      const cleaned = pollOptions.map((o) => o.trim()).filter(Boolean);
+      if (cleaned.length < 2) {
+        setError('Cuộc bình chọn / Mini-quiz cần ít nhất 2 phương án.');
+        return;
+      }
+      metadata = {
+        question: content.trim().slice(0, 220),
+        options: cleaned.map((text, idx) => ({ idx, text })),
+        ...(correctOptionIdx !== null && correctOptionIdx < cleaned.length
+          ? { correctOptionIdx }
+          : {}),
+      };
+    }
+
     setSubmitting(true);
     setError(null);
     try {
@@ -82,16 +113,19 @@ export default function PostComposer({ onPostCreated }: PostComposerProps) {
         topicTag: null,
         visibility,
         mediaUrls: images,
+        metadata,
       });
       onPostCreated?.(created);
       setContent('');
       setImages([]);
+      setPollOptions(['', '']);
+      setCorrectOptionIdx(null);
       setJlptTag('');
       setPostType('TEXT');
       setVisibility('PUBLIC');
       setExpanded(false);
     } catch (err: any) {
-      setError(err?.message || 'Không thể đăng bài viết.');
+      setError(err?.response?.data?.message || err?.message || 'Không thể đăng bài viết.');
     } finally {
       setSubmitting(false);
     }
@@ -171,6 +205,83 @@ export default function PostComposer({ onPostCreated }: PostComposerProps) {
               </div>
             )}
 
+            {/* Bộ soạn Poll / Mini-Quiz tiếng Nhật (2-4 phương án) */}
+            {postType === 'POLL' && (
+              <div
+                className="p-3 bg-surface-container-low/80 border border-outline-variant/70 space-y-2"
+                style={{ borderRadius: '3px' }}
+              >
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-primary inline-flex items-center gap-1">
+                    <BarChart3 size={13} />
+                    Phương án bình chọn / Mini-Quiz (2–4 lựa chọn)
+                  </span>
+                  <span className="text-outline">Bấm ✓ để đánh dấu đáp án đúng (tùy chọn)</span>
+                </div>
+                <div className="space-y-1.5">
+                  {pollOptions.map((opt, idx) => {
+                    const isCorrect = correctOptionIdx === idx;
+                    return (
+                      <div key={idx} className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCorrectOptionIdx(isCorrect ? null : idx)}
+                          title={isCorrect ? 'Bỏ đánh dấu đáp án đúng' : 'Đánh dấu là đáp án đúng (chế độ Quiz)'}
+                          className={`w-7 h-7 shrink-0 border flex items-center justify-center cursor-pointer transition-colors ${
+                            isCorrect
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-surface-container-lowest text-outline border-outline-variant/70 hover:border-emerald-500 hover:text-emerald-600'
+                          }`}
+                          style={{ borderRadius: '2px' }}
+                        >
+                          <Check size={13} />
+                        </button>
+                        <input
+                          type="text"
+                          value={opt}
+                          onChange={(e) =>
+                            setPollOptions((prev) =>
+                              prev.map((v, i) => (i === idx ? e.target.value : v))
+                            )
+                          }
+                          maxLength={140}
+                          placeholder={`Lựa chọn ${idx + 1}...`}
+                          className="flex-1 bg-surface-container-lowest border border-outline-variant/70 px-2.5 py-1.5 text-xs text-on-surface focus:outline-none focus:border-primary"
+                          style={{ borderRadius: '2px' }}
+                        />
+                        {pollOptions.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPollOptions((prev) => prev.filter((_, i) => i !== idx));
+                              if (correctOptionIdx === idx) setCorrectOptionIdx(null);
+                              else if (correctOptionIdx !== null && correctOptionIdx > idx) {
+                                setCorrectOptionIdx(correctOptionIdx - 1);
+                              }
+                            }}
+                            aria-label="Xóa lựa chọn"
+                            className="p-1 text-outline hover:text-rose-600 cursor-pointer"
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {pollOptions.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions((prev) => [...prev, ''])}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline cursor-pointer"
+                  >
+                    <Plus size={12} />
+                    <span>Thêm lựa chọn</span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Tags & Quyền riêng tư */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <select
@@ -234,6 +345,19 @@ export default function PostComposer({ onPostCreated }: PostComposerProps) {
                   <HelpCircle size={14} />
                   <span>Hỏi đáp</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setPostType((t) => (t === 'POLL' ? 'TEXT' : 'POLL'))}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                    postType === 'POLL'
+                      ? 'bg-primary/10 text-primary'
+                      : 'text-on-surface-variant hover:bg-surface-container'
+                  }`}
+                  style={{ borderRadius: '2px' }}
+                >
+                  <BarChart3 size={14} />
+                  <span>Trắc nghiệm</span>
+                </button>
               </div>
 
               <div className="flex items-center gap-2">
@@ -265,7 +389,7 @@ export default function PostComposer({ onPostCreated }: PostComposerProps) {
 
       {/* Quick composer action bar (khi đang thu gọn — giống Facebook) */}
       {!expanded && (
-        <div className="grid grid-cols-3 gap-1 pt-2 border-t border-outline-variant/40">
+        <div className="grid grid-cols-4 gap-1 pt-2 border-t border-outline-variant/40">
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
@@ -273,7 +397,16 @@ export default function PostComposer({ onPostCreated }: PostComposerProps) {
             style={{ borderRadius: '2px' }}
           >
             <ImageIcon size={15} className="text-emerald-600" />
-            <span>Ảnh / Ghi chú</span>
+            <span className="truncate">Ảnh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openWithPreset('POLL')}
+            className="flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-on-surface-variant hover:bg-surface-container transition-colors cursor-pointer"
+            style={{ borderRadius: '2px' }}
+          >
+            <BarChart3 size={15} className="text-sky-600" />
+            <span className="truncate">Trắc nghiệm</span>
           </button>
           <button
             type="button"
@@ -282,7 +415,7 @@ export default function PostComposer({ onPostCreated }: PostComposerProps) {
             style={{ borderRadius: '2px' }}
           >
             <HelpCircle size={15} className="text-amber-600" />
-            <span>Hỏi tiếng Nhật</span>
+            <span className="truncate">Hỏi đáp</span>
           </button>
           <button
             type="button"
@@ -291,7 +424,7 @@ export default function PostComposer({ onPostCreated }: PostComposerProps) {
             style={{ borderRadius: '2px' }}
           >
             <NotebookPen size={15} className="text-primary" />
-            <span>Nhật ký học</span>
+            <span className="truncate">Nhật ký</span>
           </button>
         </div>
       )}

@@ -58,8 +58,40 @@ public final class SocialPostDtos {
         private String myReaction;
         private boolean isSaved;
         private boolean isOwner;
+        private PollSummaryDto pollSummary;
         private OffsetDateTime createdAt;
         private OffsetDateTime updatedAt;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class PollOptionResultDto {
+        private int idx;
+        private String text;
+        private int votes;
+        private int percent;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class PollSummaryDto {
+        private String question;
+        private List<PollOptionResultDto> options;
+        private int totalVotes;
+        private Integer myVoteOptionIdx;
+        private Integer correctOptionIdx;
+        private boolean quizMode;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class PollVoteRequest {
+        private Integer optionIdx;
     }
 
     @Data

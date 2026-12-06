@@ -8,11 +8,13 @@ import com.nihongo.api.common.storage.StorageService;
 import com.nihongo.api.modules.social.common.CursorPageDto;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits.DetectedMedia;
+import com.nihongo.api.modules.social.notification.SocialNotificationService;
 import com.nihongo.api.modules.social.video.ShortVideoDtos.*;
 import com.nihongo.api.modules.social.video.ShortVideoRepository.VideoCommentMeta;
 import com.nihongo.api.modules.social.video.ShortVideoRepository.VideoMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -38,6 +40,9 @@ public class ShortVideoService {
     private final StorageService storageService;
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private SocialNotificationService notificationService;
 
     @Value("${social.video.bucket:social-videos}")
     private String videoBucket = "social-videos";
@@ -156,8 +161,12 @@ public class ShortVideoService {
 
     @Transactional
     public VideoLikeResultDto toggleLike(Long videoId, Long userId) {
-        requireActiveVideo(videoId);
-        return repository.toggleLike(videoId, userId);
+        VideoMeta meta = requireActiveVideo(videoId);
+        VideoLikeResultDto result = repository.toggleLike(videoId, userId);
+        if (result.liked() && notificationService != null) {
+            notificationService.notifySafely(meta.authorId(), userId, "VIDEO_LIKE", "VIDEO", videoId, null);
+        }
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -171,7 +180,11 @@ public class ShortVideoService {
     public VideoCommentDto addComment(Long videoId, Long userId, boolean isAdmin, String rawContent) {
         VideoMeta meta = requireActiveVideo(videoId);
         String content = validateRequiredText(rawContent, SocialSecurityLimits.MAX_VIDEO_COMMENT_LENGTH, "Nội dung bình luận");
-        return repository.insertComment(videoId, meta.authorId(), userId, content, isAdmin);
+        VideoCommentDto created = repository.insertComment(videoId, meta.authorId(), userId, content, isAdmin);
+        if (notificationService != null) {
+            notificationService.notifySafely(meta.authorId(), userId, "VIDEO_COMMENT", "VIDEO", videoId, content);
+        }
+        return created;
     }
 
     @Transactional

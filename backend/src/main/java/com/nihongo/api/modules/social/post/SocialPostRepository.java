@@ -31,6 +31,9 @@ public class SocialPostRepository {
     public record CommentMeta(Long id, Long postId, Long authorId, Long postAuthorId, Long parentId, String status) {
     }
 
+    public record PollMeta(Long postId, String postType, Map<String, Object> metadata) {
+    }
+
     public CursorPageDto<PostResponseDto> findFeedPosts(
             Long viewerId,
             boolean viewerIsAdmin,
@@ -191,6 +194,53 @@ public class SocialPostRepository {
                 ),
                 postId);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+    }
+
+    public Optional<PollMeta> findPollMeta(Long postId) {
+        List<PollMeta> list = jdbc.query("""
+                SELECT id, post_type, metadata::text AS meta_json
+                FROM social_posts
+                WHERE id = ? AND status = 'ACTIVE'
+                """,
+                (rs, i) -> new PollMeta(
+                        rs.getLong("id"),
+                        rs.getString("post_type"),
+                        fromJsonMap(rs.getString("meta_json"))
+                ),
+                postId);
+        return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+    }
+
+    public Optional<Integer> findUserPollVote(Long postId, Long userId) {
+        List<Integer> list = jdbc.queryForList(
+                "SELECT option_idx FROM social_poll_votes WHERE post_id = ? AND user_id = ?",
+                Integer.class,
+                postId,
+                userId
+        );
+        return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+    }
+
+    public void upsertPollVote(Long postId, Long userId, int optionIdx) {
+        jdbc.update("""
+                INSERT INTO social_poll_votes (post_id, user_id, option_idx)
+                VALUES (?, ?, ?)
+                ON CONFLICT (post_id, user_id)
+                DO UPDATE SET option_idx = EXCLUDED.option_idx, created_at = NOW()
+                """, postId, userId, optionIdx);
+    }
+
+    public PollSummaryDto buildPollSummary(Long postId, Map<String, Object> metadata, Long viewerId, boolean viewerIsOwner) {
+        Map<Integer, Integer> counts = new HashMap<>();
+        jdbc.query(
+                "SELECT option_idx, COUNT(*) AS cnt FROM social_poll_votes WHERE post_id = ? GROUP BY option_idx",
+                rs -> {
+                    counts.put(rs.getInt("option_idx"), rs.getInt("cnt"));
+                },
+                postId
+        );
+        Integer myVote = findUserPollVote(postId, viewerId).orElse(null);
+        return assemblePollSummary(metadata, counts, myVote, viewerIsOwner);
     }
 
     public boolean areFriends(Long userA, Long userB) {
@@ -453,6 +503,125 @@ public class SocialPostRepository {
             p.setMyReaction(myReactions.get(p.getId()));
             p.setSaved(savedIds.contains(p.getId()));
         }
+
+        enrichPollsBatch(posts, viewerId);
+    }
+
+    private void enrichPollsBatch(List<PostResponseDto> posts, Long viewerId) {
+        List<PostResponseDto> pollPosts = posts.stream()
+                .filter(p -> "POLL".equalsIgnoreCase(p.getPostType()))
+                .toList();
+        if (pollPosts.isEmpty()) return;
+
+        List<Long> pollIds = pollPosts.stream().map(PostResponseDto::getId).toList();
+        String placeholders = String.join(",", Collections.nCopies(pollIds.size(), "?"));
+
+        Map<Long, Map<Integer, Integer>> countsByPost = new HashMap<>();
+        jdbc.query(
+                "SELECT post_id, option_idx, COUNT(*) AS cnt FROM social_poll_votes WHERE post_id IN (%s) GROUP BY post_id, option_idx".formatted(placeholders),
+                rs -> {
+                    long pid = rs.getLong("post_id");
+                    countsByPost.computeIfAbsent(pid, k -> new HashMap<>()).put(rs.getInt("option_idx"), rs.getInt("cnt"));
+                },
+                pollIds.toArray()
+        );
+
+        Map<Long, Integer> myVotes = new HashMap<>();
+        List<Object> myParams = new ArrayList<>();
+        myParams.add(viewerId);
+        myParams.addAll(pollIds);
+        jdbc.query(
+                "SELECT post_id, option_idx FROM social_poll_votes WHERE user_id = ? AND post_id IN (%s)".formatted(placeholders),
+                rs -> {
+                    myVotes.put(rs.getLong("post_id"), rs.getInt("option_idx"));
+                },
+                myParams.toArray()
+        );
+
+        for (PostResponseDto p : pollPosts) {
+            Integer myVote = myVotes.get(p.getId());
+            PollSummaryDto summary = assemblePollSummary(
+                    p.getMetadata(),
+                    countsByPost.getOrDefault(p.getId(), Map.of()),
+                    myVote,
+                    p.isOwner()
+            );
+            p.setPollSummary(summary);
+            // Ẩn đáp án đúng trong metadata thô trước khi user bầu chọn (tránh xem trước trong Network tab)
+            if (myVote == null && !p.isOwner() && p.getMetadata() != null && p.getMetadata().containsKey("correctOptionIdx")) {
+                Map<String, Object> sanitized = new LinkedHashMap<>(p.getMetadata());
+                sanitized.remove("correctOptionIdx");
+                p.setMetadata(sanitized);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private PollSummaryDto assemblePollSummary(
+            Map<String, Object> metadata,
+            Map<Integer, Integer> counts,
+            Integer myVote,
+            boolean viewerIsOwner
+    ) {
+        Map<String, Object> meta = metadata != null ? metadata : Map.of();
+        String question = meta.get("question") != null ? String.valueOf(meta.get("question")) : null;
+
+        Integer rawCorrect = null;
+        Object corrObj = meta.get("correctOptionIdx");
+        if (corrObj instanceof Number n) {
+            rawCorrect = n.intValue();
+        }
+
+        List<Map<String, Object>> rawOptions = new ArrayList<>();
+        Object optsObj = meta.get("options");
+        if (optsObj instanceof List<?> list) {
+            int fallbackIdx = 0;
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> m) {
+                    Map<String, Object> copy = new LinkedHashMap<>();
+                    int idx = (m.get("idx") instanceof Number n) ? n.intValue() : fallbackIdx;
+                    String text = m.get("text") != null ? String.valueOf(m.get("text")) : "";
+                    copy.put("idx", idx);
+                    copy.put("text", text);
+                    rawOptions.add(copy);
+                } else if (item != null) {
+                    Map<String, Object> copy = new LinkedHashMap<>();
+                    copy.put("idx", fallbackIdx);
+                    copy.put("text", String.valueOf(item));
+                    rawOptions.add(copy);
+                }
+                fallbackIdx++;
+            }
+        }
+
+        int totalVotes = 0;
+        for (Map<String, Object> opt : rawOptions) {
+            int idx = (Integer) opt.get("idx");
+            totalVotes += counts.getOrDefault(idx, 0);
+        }
+
+        List<PollOptionResultDto> optionDtos = new ArrayList<>(rawOptions.size());
+        for (Map<String, Object> opt : rawOptions) {
+            int idx = (Integer) opt.get("idx");
+            int votes = counts.getOrDefault(idx, 0);
+            int percent = totalVotes > 0 ? (int) Math.round((votes * 100.0) / totalVotes) : 0;
+            optionDtos.add(PollOptionResultDto.builder()
+                    .idx(idx)
+                    .text(String.valueOf(opt.get("text")))
+                    .votes(votes)
+                    .percent(percent)
+                    .build());
+        }
+
+        boolean revealCorrect = (myVote != null || viewerIsOwner);
+        return PollSummaryDto.builder()
+                .question(question)
+                .options(optionDtos)
+                .totalVotes(totalVotes)
+                .myVoteOptionIdx(myVote)
+                .correctOptionIdx(revealCorrect ? rawCorrect : null)
+                .quizMode(rawCorrect != null)
+                .build();
     }
 
     private Map<String, Integer> fetchReactionCountsForPost(Long postId) {

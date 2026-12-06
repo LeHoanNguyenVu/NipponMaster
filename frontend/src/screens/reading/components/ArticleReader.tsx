@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Languages,
   Play,
+  Share2,
   Volume2,
   X,
   AlertCircle,
@@ -17,6 +18,7 @@ import {
   type ReadingToken,
   type ReadingVersionDetail,
 } from '../../../api/readingApi';
+import { socialApi } from '../../../api/socialApi';
 import { useSentenceAudio } from '../hooks/useSentenceAudio';
 import { useTextSelectionPopup } from '../../../hooks/useTextSelectionPopup';
 import { getUserScope } from '../../../utils/userScope';
@@ -71,6 +73,8 @@ export default function ArticleReader({
   const [selectedWord, setSelectedWord] = useState<SelectedWordState | null>(null);
   const [completing, setCompleting] = useState<boolean>(false);
   const [completedToast, setCompletedToast] = useState<string | null>(null);
+  const [sharingToFeed, setSharingToFeed] = useState<boolean>(false);
+  const [sharedToFeed, setSharedToFeed] = useState<boolean>(false);
   const [finishedAudioPrompt, setFinishedAudioPrompt] = useState<boolean>(false);
 
   const startedAtRef = useRef<number>(Date.now());
@@ -381,6 +385,50 @@ export default function ArticleReader({
             >
               <Languages size={14} />
               {showTranslation ? t('reader.hideTranslation') : t('reader.showTranslation')}
+            </button>
+
+            <button
+              type="button"
+              disabled={sharingToFeed || sharedToFeed}
+              onClick={async () => {
+                if (!article || sharingToFeed || sharedToFeed) return;
+                setSharingToFeed(true);
+                try {
+                  await socialApi.createPost({
+                    postType: 'RESOURCE_SHARE',
+                    content: `📰 Mình vừa đọc bài báo "${article.titleJa}" (${article.jlptLevel}). Mọi người cùng luyện đọc nhé!`,
+                    jlptTag: article.jlptLevel,
+                    visibility: 'PUBLIC',
+                    metadata: {
+                      resourceType: 'READING',
+                      resourceId: article.versionId,
+                      title: article.titleJa,
+                      subtitle: article.titleVi || '',
+                      jlptLevel: article.jlptLevel,
+                    },
+                  });
+                  setSharedToFeed(true);
+                } catch {
+                  // ignore
+                } finally {
+                  setSharingToFeed(false);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border transition-colors cursor-pointer disabled:opacity-75 ${
+                sharedToFeed
+                  ? 'bg-emerald-600 text-white border-emerald-600 font-bold'
+                  : 'bg-surface-container-low text-primary border-primary/40 hover:bg-primary hover:text-on-primary font-semibold'
+              }`}
+              style={{ borderRadius: '2px' }}
+            >
+              <Share2 size={13} />
+              <span>
+                {sharedToFeed
+                  ? 'Đã chia sẻ lên Bảng tin'
+                  : sharingToFeed
+                    ? 'Đang chia sẻ...'
+                    : 'Chia sẻ Bảng tin'}
+              </span>
             </button>
           </div>
         </div>

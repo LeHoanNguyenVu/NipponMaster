@@ -6,10 +6,13 @@ import com.nihongo.api.modules.reading.article.dto.ReadingArticleDtos.TokenDto;
 import com.nihongo.api.modules.reading.article.service.JapaneseTokenizer;
 import com.nihongo.api.modules.social.common.CursorPageDto;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
+import com.nihongo.api.modules.social.notification.SocialNotificationService;
 import com.nihongo.api.modules.social.post.SocialPostDtos.*;
 import com.nihongo.api.modules.social.post.SocialPostRepository.CommentMeta;
+import com.nihongo.api.modules.social.post.SocialPostRepository.PollMeta;
 import com.nihongo.api.modules.social.post.SocialPostRepository.PostMeta;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -30,6 +33,9 @@ public class SocialPostService {
 
     private final SocialPostRepository repository;
     private final JapaneseTokenizer japaneseTokenizer;
+
+    @Autowired(required = false)
+    private SocialNotificationService notificationService;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -68,10 +74,34 @@ public class SocialPostService {
         String topicTag = normalizeOptionalEnum(req.getTopicTag(), VALID_TOPICS, "Chủ đề");
         String visibility = normalizeEnum(req.getVisibility(), VALID_VISIBILITY, "PUBLIC", "Quyền hiển thị");
         List<MediaItemDto> media = validateMediaUrls(req.getMediaUrls());
+        Map<String, Object> metadata = normalizePostMetadata(postType, req.getMetadata());
 
-        Long id = repository.insertPost(authorId, postType, content, jlptTag, topicTag, visibility, media, req.getMetadata());
+        Long id = repository.insertPost(authorId, postType, content, jlptTag, topicTag, visibility, media, metadata);
         return repository.findPostDetail(id, authorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bài viết", id));
+    }
+
+    @Transactional
+    public PollSummaryDto votePoll(Long postId, Long userId, boolean isAdmin, Integer optionIdx) {
+        PostMeta postMeta = requireVisibleActivePost(postId, userId, isAdmin);
+        PollMeta pollMeta = repository.findPollMeta(postId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bài viết", postId));
+        if (!"POLL".equalsIgnoreCase(pollMeta.postType())) {
+            throw new BusinessException("Bài viết này không phải là cuộc bình chọn");
+        }
+        Map<String, Object> meta = pollMeta.metadata() != null ? pollMeta.metadata() : Map.of();
+        Object optsObj = meta.get("options");
+        int optionCount = (optsObj instanceof List<?> list) ? list.size() : 0;
+        if (optionIdx == null || optionIdx < 0 || optionIdx >= optionCount) {
+            throw new BusinessException("Lựa chọn bình chọn không hợp lệ");
+        }
+        boolean quizMode = meta.get("correctOptionIdx") instanceof Number;
+        Optional<Integer> existingVote = repository.findUserPollVote(postId, userId);
+        if (quizMode && existingVote.isPresent() && !existingVote.get().equals(optionIdx)) {
+            throw new BusinessException("Mini-quiz chỉ được chọn đáp án 1 lần");
+        }
+        repository.upsertPollVote(postId, userId, optionIdx);
+        return repository.buildPollSummary(postId, meta, userId, postMeta.authorId().equals(userId));
     }
 
     @Transactional
@@ -101,7 +131,7 @@ public class SocialPostService {
 
     @Transactional
     public ReactionResultDto reactToPost(Long postId, Long userId, boolean isAdmin, String rawType) {
-        requireVisibleActivePost(postId, userId, isAdmin);
+        PostMeta postMeta = requireVisibleActivePost(postId, userId, isAdmin);
         String normalized = null;
         if (rawType != null && !rawType.isBlank()) {
             normalized = rawType.trim().toUpperCase(Locale.ROOT);
@@ -109,7 +139,18 @@ public class SocialPostService {
                 throw new BusinessException("Loại cảm xúc không hợp lệ (chỉ hỗ trợ LIKE, LOVE, HAHA, SAD, WOW, ANGRY)");
             }
         }
-        return repository.setReaction(postId, userId, normalized);
+        ReactionResultDto result = repository.setReaction(postId, userId, normalized);
+        if (result.getMyReaction() != null && notificationService != null) {
+            notificationService.notifySafely(
+                    postMeta.authorId(),
+                    userId,
+                    "POST_REACTION",
+                    "POST",
+                    postId,
+                    postMeta.content()
+            );
+        }
+        return result;
     }
 
     @Transactional
@@ -132,6 +173,7 @@ public class SocialPostService {
         String content = normalizeContent(req != null ? req.getContent() : null, SocialSecurityLimits.MAX_COMMENT_LENGTH, "Nội dung bình luận");
 
         Long normalizedParentId = null;
+        Long parentAuthorId = null;
         if (req.getParentId() != null) {
             CommentMeta parent = repository.findCommentMeta(req.getParentId())
                     .orElseThrow(() -> new ResourceNotFoundException("Bình luận gốc", req.getParentId()));
@@ -140,8 +182,18 @@ public class SocialPostService {
             }
             // Giữ phẳng tối đa 2 cấp như Facebook: reply của reply tự quy về comment gốc
             normalizedParentId = (parent.parentId() != null) ? parent.parentId() : parent.id();
+            parentAuthorId = parent.authorId();
         }
-        return repository.insertComment(postId, postMeta.authorId(), authorId, normalizedParentId, content, isAdmin);
+        CommentDto created = repository.insertComment(postId, postMeta.authorId(), authorId, normalizedParentId, content, isAdmin);
+        if (notificationService != null) {
+            if (parentAuthorId != null) {
+                notificationService.notifySafely(parentAuthorId, authorId, "COMMENT_REPLY", "POST", postId, content);
+            }
+            if (parentAuthorId == null || !parentAuthorId.equals(postMeta.authorId())) {
+                notificationService.notifySafely(postMeta.authorId(), authorId, "POST_COMMENT", "POST", postId, content);
+            }
+        }
+        return created;
     }
 
     @Transactional
@@ -203,6 +255,53 @@ public class SocialPostService {
             }
         }
         return meta;
+    }
+
+    private Map<String, Object> normalizePostMetadata(String postType, Map<String, Object> rawMeta) {
+        if ("POLL".equals(postType)) {
+            if (rawMeta == null) {
+                throw new BusinessException("Cuộc bình chọn cần từ 2 đến 4 phương án");
+            }
+            Object rawOpts = rawMeta.get("options");
+            if (!(rawOpts instanceof List<?> list) || list.size() < 2 || list.size() > 4) {
+                throw new BusinessException("Cuộc bình chọn phải có từ 2 đến 4 phương án");
+            }
+            List<Map<String, Object>> normalizedOpts = new ArrayList<>();
+            int idx = 0;
+            for (Object item : list) {
+                String text = null;
+                if (item instanceof Map<?, ?> m && m.get("text") != null) {
+                    text = String.valueOf(m.get("text")).trim();
+                } else if (item != null) {
+                    text = String.valueOf(item).trim();
+                }
+                if (text == null || text.isEmpty()) {
+                    throw new BusinessException("Nội dung phương án bình chọn không được để trống");
+                }
+                if (text.length() > 140) {
+                    text = text.substring(0, 140);
+                }
+                Map<String, Object> optMap = new LinkedHashMap<>();
+                optMap.put("idx", idx++);
+                optMap.put("text", text);
+                normalizedOpts.add(optMap);
+            }
+            Map<String, Object> clean = new LinkedHashMap<>();
+            if (rawMeta.get("question") != null && !String.valueOf(rawMeta.get("question")).isBlank()) {
+                String q = String.valueOf(rawMeta.get("question")).trim();
+                clean.put("question", q.length() > 240 ? q.substring(0, 240) : q);
+            }
+            clean.put("options", normalizedOpts);
+            if (rawMeta.get("correctOptionIdx") instanceof Number n) {
+                int corr = n.intValue();
+                if (corr < 0 || corr >= normalizedOpts.size()) {
+                    throw new BusinessException("Chỉ số đáp án đúng không hợp lệ");
+                }
+                clean.put("correctOptionIdx", corr);
+            }
+            return clean;
+        }
+        return rawMeta != null ? rawMeta : Map.of();
     }
 
     private String normalizeContent(String raw, int maxLen, String label) {

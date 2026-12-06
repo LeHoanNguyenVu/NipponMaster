@@ -7,6 +7,7 @@ import {
   Image as ImageIcon,
   Loader2,
   Mail,
+  MessageCircle,
   Pencil,
   ShieldBan,
   Target,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   socialApi,
+  type FriendUser,
   type SocialAuthor,
   type SocialMediaItem,
   type SocialPost,
@@ -34,6 +36,7 @@ interface UserProfileViewProps {
   onBackToFeed: () => void;
   onSelectAuthor: (author: SocialAuthor) => void;
   onFriendsChanged?: () => void;
+  onOpenChat?: (friend: FriendUser) => void;
 }
 
 type ProfileTab = 'posts' | 'photos' | 'about';
@@ -44,6 +47,7 @@ export default function UserProfileView({
   onBackToFeed,
   onSelectAuthor,
   onFriendsChanged,
+  onOpenChat,
 }: UserProfileViewProps) {
   const { user, updateUserAvatar } = useAuthStore();
   const isSelf = !viewingAuthor || viewingAuthor.id === user?.id;
@@ -346,17 +350,41 @@ export default function UserProfileView({
                   </button>
                 )}
                 {relStatus === 'ACCEPTED' && (
-                  <button
-                    type="button"
-                    disabled={friendBusy}
-                    onClick={() => handleFriendAction('remove')}
-                    className="px-3 py-1.5 bg-emerald-500/12 text-emerald-700 border border-emerald-500/30 hover:bg-rose-500/10 hover:text-rose-600 hover:border-rose-500/30 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    style={{ borderRadius: '4px' }}
-                    title="Bấm để hủy kết bạn"
-                  >
-                    <UserCheck size={14} /> Bạn bè
-                    <UserMinus size={12} className="opacity-60" />
-                  </button>
+                  <>
+                    {onOpenChat && profile && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenChat({
+                            id: profile.id,
+                            fullName: profile.fullName,
+                            avatarUrl: profile.avatarUrl,
+                            jlptLevel: profile.jlptLevel,
+                            targetLevel: profile.targetLevel,
+                            role: profile.role,
+                            bio: profile.bio,
+                            online: profile.online,
+                            friendshipStatus: 'ACCEPTED',
+                          })
+                        }
+                        className="px-3.5 py-1.5 bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-95"
+                        style={{ borderRadius: '4px' }}
+                      >
+                        <MessageCircle size={14} /> Nhắn tin
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={friendBusy}
+                      onClick={() => handleFriendAction('remove')}
+                      className="px-3.5 py-1.5 bg-emerald-500/12 text-emerald-700 border border-emerald-500/30 hover:bg-rose-500/10 hover:text-rose-600 hover:border-rose-500/30 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      style={{ borderRadius: '4px' }}
+                      title="Bấm để hủy kết bạn"
+                    >
+                      <UserCheck size={14} /> Bạn bè
+                      <UserMinus size={12} className="opacity-60" />
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"

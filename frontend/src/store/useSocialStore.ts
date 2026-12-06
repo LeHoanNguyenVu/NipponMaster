@@ -3,6 +3,7 @@ import {
   socialApi,
   type CreatePostPayload,
   type FuriganaToken,
+  type PollSummary,
   type ReactionType,
   type SocialComment,
   type SocialFeedTab,
@@ -48,6 +49,7 @@ interface SocialState {
   deletePost: (postId: number) => Promise<void>;
   reactToPost: (postId: number, type: ReactionType) => Promise<void>;
   toggleSavePost: (postId: number) => Promise<void>;
+  votePoll: (postId: number, optionIdx: number) => Promise<PollSummary>;
 
   loadComments: (postId: number, loadMore?: boolean) => Promise<void>;
   addComment: (postId: number, content: string, parentId?: number | null) => Promise<void>;
@@ -243,6 +245,14 @@ export const useSocialStore = create<SocialState>((set, get) => ({
     } catch {
       set({ posts: prevPosts });
     }
+  },
+
+  votePoll: async (postId, optionIdx) => {
+    const summary = await socialApi.votePoll(postId, optionIdx);
+    set((state) => ({
+      posts: state.posts.map((p) => (p.id === postId ? { ...p, pollSummary: summary } : p)),
+    }));
+    return summary;
   },
 
   loadComments: async (postId, loadMore = false) => {

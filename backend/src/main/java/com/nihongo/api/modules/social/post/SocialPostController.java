@@ -107,6 +107,18 @@ public class SocialPostController {
         return ResponseEntity.ok(ApiResponse.ok(result.saved() ? "Đã lưu bài viết" : "Đã bỏ lưu bài viết", result));
     }
 
+    @PostMapping("/posts/{id}/vote")
+    public ResponseEntity<ApiResponse<PollSummaryDto>> votePoll(
+            Authentication authentication,
+            @PathVariable Long id,
+            @RequestBody PollVoteRequest request
+    ) {
+        Long userId = (Long) authentication.getPrincipal();
+        Integer optionIdx = request != null ? request.getOptionIdx() : null;
+        PollSummaryDto summary = postService.votePoll(id, userId, isAdmin(authentication), optionIdx);
+        return ResponseEntity.ok(ApiResponse.ok("Đã ghi nhận bình chọn", summary));
+    }
+
     @GetMapping("/posts/{id}/comments")
     public ResponseEntity<ApiResponse<CursorPageDto<CommentDto>>> listComments(
             Authentication authentication,

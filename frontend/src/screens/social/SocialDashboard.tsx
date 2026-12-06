@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bookmark,
@@ -28,6 +28,7 @@ import PostCard from './components/PostCard';
 import RightSocialRail from './components/RightSocialRail';
 import UserProfileView from './components/UserProfileView';
 import { FriendsHubView, GroupsHubView } from './components/FriendsAndGroupsViews';
+import MiniChatDock from './components/MiniChatDock';
 
 interface SocialDashboardProps {
   fullName: string;
@@ -86,6 +87,107 @@ export default function SocialDashboard({
   const [showFlashcardModal, setShowFlashcardModal] = useState(false);
   const [friends, setFriends] = useState<FriendUser[]>([]);
   const [incomingRequests, setIncomingRequests] = useState<FriendUser[]>([]);
+  const [openChatFriends, setOpenChatFriends] = useState<FriendUser[]>([]);
+  const [unreadByFriend, setUnreadByFriend] = useState<Record<number, number>>({});
+  const [expandSignalByFriend, setExpandSignalByFriend] = useState<Record<number, number>>({});
+  const prevConvStateRef = useRef<Map<number, { unread: number; lastAt: string | null }>>(new Map());
+  const autoOpenedInitialRef = useRef(false);
+
+  const handleOpenChat = useCallback((friend: FriendUser) => {
+    setOpenChatFriends((prev) => {
+      const exists = prev.find((f) => f.id === friend.id);
+      if (exists) {
+        return prev.map((f) => (f.id === friend.id ? friend : f));
+      }
+      // Giữ tối đa 2 khung chat song song trên desktop
+      return [friend, ...prev].slice(0, 2);
+    });
+    setExpandSignalByFriend((prev) => ({ ...prev, [friend.id]: (prev[friend.id] || 0) + 1 }));
+  }, []);
+
+  const handleCloseChat = useCallback((friendId: number) => {
+    setOpenChatFriends((prev) => prev.filter((f) => f.id !== friendId));
+  }, []);
+
+  const handleMarkedChatRead = useCallback((friendId: number) => {
+    setUnreadByFriend((prev) => {
+      if (!prev[friendId]) return prev;
+      const next = { ...prev };
+      delete next[friendId];
+      return next;
+    });
+    const prevEntry = prevConvStateRef.current.get(friendId);
+    if (prevEntry) {
+      prevConvStateRef.current.set(friendId, { ...prevEntry, unread: 0 });
+    }
+  }, []);
+
+  // Poll hội thoại mỗi 5s khi tab đang mở: cập nhật chấm đỏ & tự bật khung chat khi có tin nhắn mới đến
+  const pollConversations = useCallback(async () => {
+    try {
+      const convs = await socialApi.listChatConversations();
+      const nextUnread: Record<number, number> = {};
+      const friendsToAutoOpen: FriendUser[] = [];
+
+      for (const c of convs) {
+        if (c.unreadCount > 0) {
+          nextUnread[c.friendId] = c.unreadCount;
+        }
+        const prev = prevConvStateRef.current.get(c.friendId);
+        const hasNewMessage =
+          c.unreadCount > 0 &&
+          ((!autoOpenedInitialRef.current && friendsToAutoOpen.length === 0) ||
+            (autoOpenedInitialRef.current &&
+              (c.unreadCount > (prev?.unread ?? 0) ||
+                (Boolean(c.lastMessageAt) && c.lastMessageAt !== prev?.lastAt))));
+
+        if (hasNewMessage) {
+          friendsToAutoOpen.push({
+            id: c.friendId,
+            fullName: c.friendName,
+            avatarUrl: c.friendAvatarUrl,
+            jlptLevel: c.friendJlptLevel,
+            online: c.online,
+            friendshipStatus: 'ACCEPTED',
+          });
+        }
+        prevConvStateRef.current.set(c.friendId, {
+          unread: c.unreadCount,
+          lastAt: c.lastMessageAt ?? null,
+        });
+      }
+
+      autoOpenedInitialRef.current = true;
+      setUnreadByFriend(nextUnread);
+
+      for (const f of friendsToAutoOpen) {
+        handleOpenChat(f);
+      }
+    } catch {
+      // Bỏ qua nhẹ nhàng nếu backend chưa restart
+    }
+  }, [handleOpenChat]);
+
+  useEffect(() => {
+    pollConversations();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        pollConversations();
+      }
+    }, 4000);
+    const onActive = () => {
+      if (document.visibilityState === 'visible') {
+        pollConversations();
+      }
+    };
+    document.addEventListener('visibilitychange', onActive);
+    window.addEventListener('focus', onActive);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onActive);
+      window.removeEventListener('focus', onActive);
+    };
+  }, [pollConversations]);
 
   const refreshFriends = useCallback(async () => {
     try {
@@ -269,6 +371,7 @@ export default function SocialDashboard({
                 onBackToFeed={() => switchView('feed')}
                 onSelectAuthor={handleOpenAuthorProfile}
                 onFriendsChanged={refreshFriends}
+                onOpenChat={handleOpenChat}
               />
             )}
 
@@ -483,6 +586,7 @@ export default function SocialDashboard({
                             : setFilters({ topicTag: val })
                         }
                         onClickAuthor={handleOpenAuthorProfile}
+                        onNavigate={onNavigate}
                       />
                     ))}
 
@@ -514,12 +618,14 @@ export default function SocialDashboard({
             activeJlpt={jlptTag}
             friends={friends}
             incomingRequests={incomingRequests}
+            unreadByFriend={unreadByFriend}
             onSelectJlpt={(next) => {
               if (activeView !== 'feed') switchView('feed');
               setFilters({ jlptTag: next });
             }}
             onOpenFriends={() => switchView('friends')}
             onSelectAuthor={handleOpenAuthorProfile}
+            onOpenChat={handleOpenChat}
             onAcceptRequest={async (userId) => {
               await socialApi.acceptFriendRequest(userId);
               await refreshFriends();
@@ -532,6 +638,15 @@ export default function SocialDashboard({
           />
         </div>
       </div>
+
+      {/* Mini-Chat 1-1 Dock góc phải dưới */}
+      <MiniChatDock
+        openFriends={openChatFriends}
+        unreadByFriend={unreadByFriend}
+        expandSignalByFriend={expandSignalByFriend}
+        onCloseFriend={handleCloseChat}
+        onMarkedRead={handleMarkedChatRead}
+      />
 
       {/* Quick Flashcard Modal (Portal vào document.body để không bị cắt bởi transform của <main>) */}
       {showFlashcardModal &&

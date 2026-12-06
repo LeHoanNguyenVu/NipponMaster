@@ -247,6 +247,21 @@ export default function App() {
   }, []);
 
   // Standalone OAuth2 Popup Window (Google / Facebook)
+  useEffect(() => {
+    const onAskSensei = (e: Event) => {
+      const detail = (e as CustomEvent<{ context?: string; prompt?: string }>).detail;
+      if (!detail?.prompt) return;
+      setQuickAsk({
+        id: Date.now(),
+        context: detail.context || 'Social Dashboard',
+        prompt: detail.prompt,
+      });
+      navigateTo('sensei');
+    };
+    window.addEventListener('nippon:ask-sensei', onAskSensei);
+    return () => window.removeEventListener('nippon:ask-sensei', onAskSensei);
+  }, []);
+
   if (window.location.hash.includes('oauth/popup') || window.location.hash.includes('oauth-popup')) {
     return <OAuthPopup />;
   }

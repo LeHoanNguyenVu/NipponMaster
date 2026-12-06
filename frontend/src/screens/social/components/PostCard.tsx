@@ -1,16 +1,23 @@
 import { useState } from 'react';
 import {
+  ArrowRight,
+  BarChart3,
+  BookOpen,
   Bookmark,
+  CheckCircle2,
   Globe,
   Loader2,
   MessageCircle,
   MoreHorizontal,
   Pencil,
   Pin,
+  Sparkles,
   ThumbsUp,
   Trash2,
   Users,
+  XCircle,
 } from 'lucide-react';
+import type { ScreenType } from '../../../App';
 import type { PostVisibility, ReactionType, SocialAuthor, SocialPost } from '../../../api/socialApi';
 import { useSocialStore } from '../../../store/useSocialStore';
 import { formatRelativeTime } from '../../reading/components/NewspaperVisual';
@@ -21,6 +28,7 @@ interface PostCardProps {
   post: SocialPost;
   onClickTag?: (type: 'jlpt' | 'topic', value: string) => void;
   onClickAuthor?: (author: SocialAuthor) => void;
+  onNavigate?: (screen: ScreenType) => void;
 }
 
 const TOPIC_LABELS: Record<string, string> = {
@@ -49,14 +57,23 @@ function hasKanji(text: string): boolean {
   return /[\u4E00-\u9FAF\u3400-\u4DBF]/.test(text);
 }
 
-export default function PostCard({ post, onClickTag, onClickAuthor }: PostCardProps) {
-  const { reactToPost, toggleSavePost, updatePost, deletePost, loadFurigana, furiganaByPost } =
-    useSocialStore();
+export default function PostCard({ post, onClickTag, onClickAuthor, onNavigate }: PostCardProps) {
+  const {
+    reactToPost,
+    toggleSavePost,
+    votePoll,
+    updatePost,
+    deletePost,
+    loadFurigana,
+    furiganaByPost,
+  } = useSocialStore();
 
   const [showComments, setShowComments] = useState(false);
   const [showReactionPicker, setShowReactionPicker] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [votingOption, setVotingOption] = useState<number | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
 
   // Furigana toggle
   const [showFurigana, setShowFurigana] = useState(false);
@@ -338,6 +355,185 @@ export default function PostCard({ post, onClickTag, onClickAuthor }: PostCardPr
           <p className="text-sm text-on-surface whitespace-pre-wrap break-words leading-relaxed">
             {post.content}
           </p>
+        )}
+
+        {/* Interactive Poll / Mini-Quiz Tiếng Nhật */}
+        {post.postType === 'POLL' && post.pollSummary && post.pollSummary.options.length > 0 && (
+          <div
+            className="mt-3 p-3 bg-surface-container-low/80 border border-outline-variant/70 space-y-2"
+            style={{ borderRadius: '4px' }}
+          >
+            <div className="flex items-center justify-between text-[11px] text-outline">
+              <span className="inline-flex items-center gap-1 font-bold text-primary uppercase tracking-wider">
+                <BarChart3 size={12} />
+                {post.pollSummary.quizMode ? 'Mini-Quiz Tiếng Nhật' : 'Bình chọn cộng đồng'}
+              </span>
+              <span className="font-mono">{post.pollSummary.totalVotes} lượt chọn</span>
+            </div>
+
+            <div className="space-y-1.5">
+              {post.pollSummary.options.map((opt) => {
+                const summary = post.pollSummary!;
+                const hasVoted = summary.myVoteOptionIdx !== null && summary.myVoteOptionIdx !== undefined;
+                const isMyChoice = summary.myVoteOptionIdx === opt.idx;
+                const showResults = hasVoted || post.owner;
+                const isCorrect = summary.correctOptionIdx === opt.idx;
+                const isWrongChoice =
+                  hasVoted &&
+                  summary.quizMode &&
+                  isMyChoice &&
+                  summary.correctOptionIdx !== null &&
+                  summary.correctOptionIdx !== undefined &&
+                  summary.correctOptionIdx !== opt.idx;
+                const disabled =
+                  votingOption !== null || (summary.quizMode && hasVoted && !isMyChoice);
+
+                return (
+                  <button
+                    key={opt.idx}
+                    type="button"
+                    disabled={disabled}
+                    onClick={async () => {
+                      setPollError(null);
+                      setVotingOption(opt.idx);
+                      try {
+                        await votePoll(post.id, opt.idx);
+                      } catch (err: any) {
+                        setPollError(err?.response?.data?.message || 'Không thể ghi nhận bình chọn');
+                      } finally {
+                        setVotingOption(null);
+                      }
+                    }}
+                    className={`relative w-full text-left overflow-hidden border px-3 py-2 text-xs transition-colors cursor-pointer disabled:cursor-default ${
+                      isCorrect && showResults
+                        ? 'border-emerald-500/70 bg-emerald-500/10'
+                        : isWrongChoice
+                          ? 'border-rose-500/70 bg-rose-500/10'
+                          : isMyChoice
+                            ? 'border-primary bg-primary/8'
+                            : 'border-outline-variant/60 bg-surface-container-lowest hover:border-primary/60'
+                    }`}
+                    style={{ borderRadius: '3px' }}
+                  >
+                    {showResults && (
+                      <div
+                        className={`absolute inset-y-0 left-0 transition-all duration-300 pointer-events-none ${
+                          isCorrect
+                            ? 'bg-emerald-500/20'
+                            : isWrongChoice
+                              ? 'bg-rose-500/15'
+                              : 'bg-primary/12'
+                        }`}
+                        style={{ width: `${opt.percent}%` }}
+                      />
+                    )}
+                    <div className="relative z-10 flex items-center justify-between gap-2">
+                      <span className="font-medium text-on-surface flex items-center gap-1.5">
+                        {showResults && isCorrect && (
+                          <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                        )}
+                        {isWrongChoice && (
+                          <XCircle size={14} className="text-rose-600 shrink-0" />
+                        )}
+                        <span>{opt.text}</span>
+                      </span>
+                      {showResults && (
+                        <span className="font-mono font-bold text-[11px] text-on-surface-variant shrink-0">
+                          {opt.percent}%
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {pollError && <p className="text-[11px] text-rose-600 font-medium">{pollError}</p>}
+          </div>
+        )}
+
+        {/* Shared Learning Resource Card (Bài báo Luyện Đọc / Kanji / Ngữ pháp) */}
+        {post.postType === 'RESOURCE_SHARE' && post.metadata && Boolean(post.metadata.resourceType) && (
+          <div
+            className="mt-3 p-3.5 bg-surface-container-low border border-outline-variant/70 border-l-4 border-l-primary flex items-center justify-between gap-3"
+            style={{ borderRadius: '3px' }}
+          >
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-primary">
+                  <BookOpen size={12} />
+                  {String(post.metadata.resourceType) === 'READING'
+                    ? 'Bài báo Luyện Đọc'
+                    : String(post.metadata.resourceType) === 'KANJI'
+                      ? 'Thẻ Kanji'
+                      : 'Tài liệu học tập'}
+                </span>
+                {Boolean(post.metadata.jlptLevel) && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-primary/10 text-primary">
+                    {String(post.metadata.jlptLevel)}
+                  </span>
+                )}
+              </div>
+              <p className="text-sm font-bold text-on-surface font-jp truncate">
+                {String(post.metadata.title || 'Tài liệu tiếng Nhật')}
+              </p>
+              {Boolean(post.metadata.subtitle) && (
+                <p className="text-xs text-on-surface-variant line-clamp-2">
+                  {String(post.metadata.subtitle)}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const rType = String(post.metadata?.resourceType || '');
+                const rId = post.metadata?.resourceId;
+                if (rType === 'READING') {
+                  if (rId) {
+                    try {
+                      sessionStorage.setItem('nippon_reading_open_version', String(rId));
+                    } catch {}
+                  }
+                  if (onNavigate) onNavigate('reading');
+                  else window.location.hash = '#/reading';
+                } else if (rType === 'KANJI') {
+                  if (onNavigate) onNavigate('kanji');
+                  else window.location.hash = '#/kanji';
+                } else if (onNavigate) {
+                  onNavigate('grammar');
+                }
+              }}
+              className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold bg-primary text-on-primary hover:opacity-95 cursor-pointer"
+              style={{ borderRadius: '3px' }}
+            >
+              <span>Mở học ngay</span>
+              <ArrowRight size={13} />
+            </button>
+          </div>
+        )}
+
+        {/* Nút "Hỏi Sensei AI" trên bài Hỏi đáp */}
+        {(post.postType === 'QUESTION' || post.topicTag === 'QA') && !isEditing && (
+          <div className="mt-2.5 flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                window.dispatchEvent(
+                  new CustomEvent('nippon:ask-sensei', {
+                    detail: {
+                      context: `Câu hỏi trên Bảng tin (${post.jlptTag || 'Tiếng Nhật'})`,
+                      prompt: `Hãy giúp mình giải thích câu hỏi tiếng Nhật sau một cách dễ hiểu kèm ví dụ:\n\n${post.content}`,
+                    },
+                  })
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold bg-primary/10 text-primary border border-primary/25 hover:bg-primary hover:text-on-primary transition-colors cursor-pointer"
+              style={{ borderRadius: '3px' }}
+            >
+              <Sparkles size={12} />
+              <span>Hỏi Sensei AI</span>
+            </button>
+          </div>
         )}
       </div>
 
