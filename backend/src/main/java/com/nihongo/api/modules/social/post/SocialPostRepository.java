@@ -60,15 +60,51 @@ public class SocialPostRepository {
 
         sql.append(" WHERE p.status = 'ACTIVE' ");
 
-        // Visibility guard: hiện tại bài FRIENDS chỉ hiện với chính chủ/Admin (Phase 4 sẽ bổ sung bạn bè ACCEPTED)
+        // Ẩn bài viết từ người đã bị chặn hoặc đã chặn mình (2 chiều)
         if (!viewerIsAdmin) {
-            sql.append(" AND (p.visibility = 'PUBLIC' OR p.author_id = ?) ");
+            sql.append("""
+                     AND NOT EXISTS (
+                        SELECT 1 FROM social_friendships fb
+                        WHERE fb.status = 'BLOCKED'
+                          AND ((fb.requester_id = ? AND fb.addressee_id = p.author_id)
+                            OR (fb.addressee_id = ? AND fb.requester_id = p.author_id))
+                     )
+                    """);
+            params.add(viewerId);
+            params.add(viewerId);
+
+            // Visibility guard: PUBLIC hoặc chính chủ hoặc bạn bè ACCEPTED
+            sql.append("""
+                     AND (
+                        p.visibility = 'PUBLIC'
+                        OR p.author_id = ?
+                        OR EXISTS (
+                            SELECT 1 FROM social_friendships ff
+                            WHERE ff.status = 'ACCEPTED'
+                              AND ((ff.requester_id = ? AND ff.addressee_id = p.author_id)
+                                OR (ff.addressee_id = ? AND ff.requester_id = p.author_id))
+                        )
+                     )
+                    """);
+            params.add(viewerId);
+            params.add(viewerId);
             params.add(viewerId);
         }
 
         if ("FRIENDS".equalsIgnoreCase(tab)) {
-            // Phase 1 chưa có bảng friendships -> tạm lọc bài của chính mình; Phase 4 sẽ mở rộng thêm danh sách bạn bè
-            sql.append(" AND p.author_id = ? ");
+            sql.append("""
+                     AND (
+                        p.author_id = ?
+                        OR EXISTS (
+                            SELECT 1 FROM social_friendships ff2
+                            WHERE ff2.status = 'ACCEPTED'
+                              AND ((ff2.requester_id = ? AND ff2.addressee_id = p.author_id)
+                                OR (ff2.addressee_id = ? AND ff2.requester_id = p.author_id))
+                        )
+                     )
+                    """);
+            params.add(viewerId);
+            params.add(viewerId);
             params.add(viewerId);
         }
         if (authorId != null) {
@@ -155,6 +191,26 @@ public class SocialPostRepository {
                 ),
                 postId);
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+    }
+
+    public boolean areFriends(Long userA, Long userB) {
+        if (userA == null || userB == null || userA.equals(userB)) return false;
+        Integer cnt = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM social_friendships
+                WHERE status = 'ACCEPTED'
+                  AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))
+                """, Integer.class, userA, userB, userB, userA);
+        return cnt != null && cnt > 0;
+    }
+
+    public boolean isBlockedBetween(Long userA, Long userB) {
+        if (userA == null || userB == null || userA.equals(userB)) return false;
+        Integer cnt = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM social_friendships
+                WHERE status = 'BLOCKED'
+                  AND ((requester_id = ? AND addressee_id = ?) OR (requester_id = ? AND addressee_id = ?))
+                """, Integer.class, userA, userB, userB, userA);
+        return cnt != null && cnt > 0;
     }
 
     public Long insertPost(

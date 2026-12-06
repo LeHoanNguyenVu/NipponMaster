@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -8,10 +8,20 @@ import {
   Loader2,
   Mail,
   Pencil,
+  ShieldBan,
   Target,
   User as UserIcon,
+  UserCheck,
+  UserMinus,
+  UserPlus,
 } from 'lucide-react';
-import { socialApi, type SocialAuthor, type SocialMediaItem, type SocialPost } from '../../../api/socialApi';
+import {
+  socialApi,
+  type SocialAuthor,
+  type SocialMediaItem,
+  type SocialPost,
+  type UserProfile,
+} from '../../../api/socialApi';
 import { useAuthStore, resolveUserAvatar } from '../../../store/useAuthStore';
 import type { StreakState } from '../../../utils/streakManager';
 import PostComposer from './PostComposer';
@@ -19,95 +29,68 @@ import PostCard from './PostCard';
 import ImageLightboxModal from './ImageLightboxModal';
 
 interface UserProfileViewProps {
-  viewingAuthor?: SocialAuthor | null; // null = trang cá nhân của chính user đang đăng nhập
+  viewingAuthor?: SocialAuthor | null;
   streakState: StreakState;
   onBackToFeed: () => void;
   onSelectAuthor: (author: SocialAuthor) => void;
+  onFriendsChanged?: () => void;
 }
 
 type ProfileTab = 'posts' | 'photos' | 'about';
-
-interface LocalProfileExtras {
-  coverUrl?: string;
-  bio?: string;
-  studyGoal?: string;
-}
-
-function getExtrasKey(userId?: number) {
-  return `nippon_social_profile_extras_${userId || 'me'}`;
-}
-
-function loadProfileExtras(userId?: number): LocalProfileExtras {
-  try {
-    const raw = localStorage.getItem(getExtrasKey(userId));
-    if (raw) return JSON.parse(raw);
-  } catch {}
-  return {};
-}
 
 export default function UserProfileView({
   viewingAuthor,
   streakState,
   onBackToFeed,
   onSelectAuthor,
+  onFriendsChanged,
 }: UserProfileViewProps) {
   const { user, updateUserAvatar } = useAuthStore();
   const isSelf = !viewingAuthor || viewingAuthor.id === user?.id;
   const profileId = isSelf ? user?.id : viewingAuthor?.id;
-  const displayName = isSelf
-    ? user?.fullName || user?.username || 'Học viên'
-    : viewingAuthor?.fullName || 'Thành viên';
-  const avatarUrl = isSelf ? resolveUserAvatar(user) : viewingAuthor?.avatarUrl;
-  const jlptLevel = (isSelf ? user?.jlptLevel : viewingAuthor?.jlptLevel) || 'STARTER';
-  const roleLabel = isSelf ? user?.role : viewingAuthor?.role;
 
   const [activeTab, setActiveTab] = useState<ProfileTab>('posts');
-  const [extras, setExtras] = useState<LocalProfileExtras>(() => loadProfileExtras(profileId));
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [editingBio, setEditingBio] = useState(false);
-  const [bioDraft, setBioDraft] = useState(extras.bio || '');
-  const [goalDraft, setGoalDraft] = useState(extras.studyGoal || '');
+  const [bioDraft, setBioDraft] = useState('');
+  const [goalDraft, setGoalDraft] = useState('');
+  const [savingBio, setSavingBio] = useState(false);
 
   const [posts, setPosts] = useState<SocialPost[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(true);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [friendBusy, setFriendBusy] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   const coverInputRef = useRef<HTMLInputElement>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    const loaded = loadProfileExtras(profileId);
-    setExtras(loaded);
-    setBioDraft(loaded.bio || '');
-    setGoalDraft(loaded.studyGoal || '');
-    setActiveTab('posts');
-  }, [profileId]);
-
-  const fetchProfilePosts = async () => {
+  const loadProfileAndPosts = useCallback(async () => {
     if (!profileId) return;
     setLoadingPosts(true);
     try {
-      const page = await socialApi.listPosts({ tab: 'ALL', authorId: profileId, limit: 25 });
-      setPosts(page.items);
+      const [prof, postPage] = await Promise.all([
+        socialApi.getUserProfile(profileId).catch(() => null),
+        socialApi.listPosts({ tab: 'ALL', authorId: profileId, limit: 25 }),
+      ]);
+      if (prof) {
+        setProfile(prof);
+        setBioDraft(prof.bio || '');
+        setGoalDraft(prof.studyGoal || '');
+      }
+      setPosts(postPage.items);
     } finally {
       setLoadingPosts(false);
     }
-  };
+  }, [profileId]);
 
   useEffect(() => {
-    fetchProfilePosts();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profileId, isSelf]);
-
-  const saveExtras = (patch: Partial<LocalProfileExtras>) => {
-    const next = { ...extras, ...patch };
-    setExtras(next);
-    try {
-      localStorage.setItem(getExtrasKey(profileId), JSON.stringify(next));
-    } catch {}
-  };
+    setActiveTab('posts');
+    setEditingBio(false);
+    loadProfileAndPosts();
+  }, [loadProfileAndPosts]);
 
   const handleUploadCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -117,7 +100,12 @@ export default function UserProfileView({
     setUploadingCover(true);
     try {
       const res = await socialApi.uploadImage(file, 'posts');
-      saveExtras({ coverUrl: res.url });
+      const updated = await socialApi.updateOwnProfile({
+        coverUrl: res.url,
+        bio: profile?.bio ?? null,
+        studyGoal: profile?.studyGoal ?? null,
+      });
+      setProfile(updated);
     } catch (err: any) {
       setUploadError(err?.message || 'Không thể tải ảnh bìa.');
     } finally {
@@ -134,6 +122,7 @@ export default function UserProfileView({
     try {
       const res = await socialApi.uploadImage(file, 'posts');
       await updateUserAvatar(res.url);
+      setProfile((prev) => (prev ? { ...prev, avatarUrl: res.url } : prev));
     } catch (err: any) {
       setUploadError(err?.message || 'Không thể cập nhật ảnh đại diện.');
     } finally {
@@ -141,18 +130,63 @@ export default function UserProfileView({
     }
   };
 
-  const handleSaveBio = () => {
-    saveExtras({ bio: bioDraft.trim(), studyGoal: goalDraft.trim() });
-    setEditingBio(false);
+  const handleSaveBio = async () => {
+    setSavingBio(true);
+    setUploadError(null);
+    try {
+      const updated = await socialApi.updateOwnProfile({
+        coverUrl: profile?.coverUrl ?? null,
+        bio: bioDraft.trim() || null,
+        studyGoal: goalDraft.trim() || null,
+      });
+      setProfile(updated);
+      setEditingBio(false);
+    } catch (err: any) {
+      setUploadError(err?.message || 'Không thể lưu tiểu sử.');
+    } finally {
+      setSavingBio(false);
+    }
   };
 
-  // Gom toàn bộ ảnh user đã đăng trong các bài viết
+  const handleFriendAction = async (action: 'send' | 'accept' | 'remove' | 'block') => {
+    if (!profileId || friendBusy) return;
+    if (action === 'block' && !window.confirm('Chặn người dùng này? Hai bạn sẽ không thấy bài viết của nhau.')) {
+      return;
+    }
+    setFriendBusy(true);
+    try {
+      if (action === 'send') await socialApi.sendFriendRequest(profileId);
+      if (action === 'accept') await socialApi.acceptFriendRequest(profileId);
+      if (action === 'remove') await socialApi.removeOrCancelFriend(profileId);
+      if (action === 'block') {
+        await socialApi.blockUser(profileId);
+        onFriendsChanged?.();
+        onBackToFeed();
+        return;
+      }
+      await loadProfileAndPosts();
+      onFriendsChanged?.();
+    } finally {
+      setFriendBusy(false);
+    }
+  };
+
+  const displayName =
+    profile?.fullName ||
+    (isSelf ? user?.fullName || user?.username : viewingAuthor?.fullName) ||
+    'Học viên';
+  const avatarUrl = isSelf
+    ? resolveUserAvatar(user) || profile?.avatarUrl
+    : profile?.avatarUrl || viewingAuthor?.avatarUrl;
+  const jlptLevel =
+    profile?.jlptLevel || (isSelf ? user?.jlptLevel : viewingAuthor?.jlptLevel) || 'STARTER';
+  const roleLabel = profile?.role || (isSelf ? user?.role : viewingAuthor?.role);
   const allPhotos: SocialMediaItem[] = posts.flatMap((p) => p.mediaUrls || []);
   const initial = (displayName || 'U').trim()[0]?.toUpperCase() || 'U';
+  const relStatus = profile?.friendshipStatus || (isSelf ? 'SELF' : 'NONE');
 
   return (
     <div className="space-y-4">
-      {/* Top back bar */}
       <button
         type="button"
         onClick={onBackToFeed}
@@ -184,8 +218,8 @@ export default function UserProfileView({
 
         {/* Cover photo */}
         <div className="relative h-44 sm:h-56 bg-gradient-to-r from-[#2c1e1e] via-[#5c1f24] to-[#231919] overflow-hidden">
-          {extras.coverUrl ? (
-            <img src={extras.coverUrl} alt="Ảnh bìa" className="w-full h-full object-cover" />
+          {profile?.coverUrl ? (
+            <img src={profile.coverUrl} alt="Ảnh bìa" className="w-full h-full object-cover" />
           ) : (
             <div className="w-full h-full flex items-center justify-center opacity-20 select-none">
               <span className="font-jp text-7xl sm:text-8xl font-black text-white tracking-widest">
@@ -203,12 +237,12 @@ export default function UserProfileView({
               style={{ borderRadius: '4px' }}
             >
               {uploadingCover ? <Loader2 size={13} className="animate-spin" /> : <Camera size={13} />}
-              <span>{extras.coverUrl ? 'Đổi ảnh bìa' : 'Thêm ảnh bìa'}</span>
+              <span>{profile?.coverUrl ? 'Đổi ảnh bìa' : 'Thêm ảnh bìa'}</span>
             </button>
           )}
         </div>
 
-        {/* Avatar + Name + Quick Actions */}
+        {/* Avatar + Name + Actions */}
         <div className="px-5 pb-4 pt-3">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 relative z-10">
             <div className="flex items-end gap-4">
@@ -223,6 +257,12 @@ export default function UserProfileView({
                   <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-primary text-on-primary border-4 border-surface-container-lowest shadow-md flex items-center justify-center font-serif font-bold text-3xl">
                     {initial}
                   </div>
+                )}
+                {profile?.online && !isSelf && (
+                  <span
+                    className="absolute bottom-2 right-2 w-4 h-4 rounded-full bg-emerald-500 border-2 border-surface-container-lowest"
+                    title="Đang trực tuyến"
+                  />
                 )}
                 {isSelf && (
                   <button
@@ -252,30 +292,88 @@ export default function UserProfileView({
                   )}
                 </div>
                 <p className="text-xs text-outline mt-1">
-                  {posts.length} bài viết · {allPhotos.length} ảnh
+                  {profile?.friendCount ?? 0} bạn bè · {posts.length} bài viết · {allPhotos.length} ảnh
                   {isSelf ? ` · 🔥 Streak ${streakState.currentStreak} ngày` : ''}
                 </p>
               </div>
             </div>
 
-            {isSelf && !editingBio && (
-              <button
-                type="button"
-                onClick={() => setEditingBio(true)}
-                className="px-3.5 py-1.5 bg-surface-container-low hover:bg-surface-container border border-outline-variant text-xs font-bold text-on-surface inline-flex items-center gap-1.5 self-start sm:self-end cursor-pointer"
-                style={{ borderRadius: '4px' }}
-              >
-                <Pencil size={13} />
-                <span>Chỉnh sửa trang cá nhân</span>
-              </button>
+            {isSelf ? (
+              !editingBio && (
+                <button
+                  type="button"
+                  onClick={() => setEditingBio(true)}
+                  className="px-3.5 py-1.5 bg-surface-container-low hover:bg-surface-container border border-outline-variant text-xs font-bold text-on-surface inline-flex items-center gap-1.5 self-start sm:self-end cursor-pointer"
+                  style={{ borderRadius: '4px' }}
+                >
+                  <Pencil size={13} />
+                  <span>Chỉnh sửa trang cá nhân</span>
+                </button>
+              )
+            ) : (
+              <div className="flex items-center gap-2 self-start sm:self-end">
+                {relStatus === 'NONE' && (
+                  <button
+                    type="button"
+                    disabled={friendBusy}
+                    onClick={() => handleFriendAction('send')}
+                    className="px-3.5 py-1.5 bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <UserPlus size={14} /> Kết bạn
+                  </button>
+                )}
+                {relStatus === 'PENDING_SENT' && (
+                  <button
+                    type="button"
+                    disabled={friendBusy}
+                    onClick={() => handleFriendAction('remove')}
+                    className="px-3.5 py-1.5 bg-surface-container border border-outline-variant text-xs font-bold text-on-surface-variant cursor-pointer"
+                    style={{ borderRadius: '4px' }}
+                  >
+                    Hủy lời mời
+                  </button>
+                )}
+                {relStatus === 'PENDING_RECEIVED' && (
+                  <button
+                    type="button"
+                    disabled={friendBusy}
+                    onClick={() => handleFriendAction('accept')}
+                    className="px-3.5 py-1.5 bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    style={{ borderRadius: '4px' }}
+                  >
+                    <Check size={14} /> Chấp nhận kết bạn
+                  </button>
+                )}
+                {relStatus === 'ACCEPTED' && (
+                  <button
+                    type="button"
+                    disabled={friendBusy}
+                    onClick={() => handleFriendAction('remove')}
+                    className="px-3 py-1.5 bg-emerald-500/12 text-emerald-700 border border-emerald-500/30 hover:bg-rose-500/10 hover:text-rose-600 hover:border-rose-500/30 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    style={{ borderRadius: '4px' }}
+                    title="Bấm để hủy kết bạn"
+                  >
+                    <UserCheck size={14} /> Bạn bè
+                    <UserMinus size={12} className="opacity-60" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={friendBusy}
+                  onClick={() => handleFriendAction('block')}
+                  title="Chặn người dùng"
+                  className="p-1.5 border border-outline-variant/60 text-outline hover:text-rose-600 hover:border-rose-500/40 cursor-pointer"
+                  style={{ borderRadius: '4px' }}
+                >
+                  <ShieldBan size={14} />
+                </button>
+              </div>
             )}
           </div>
 
-          {uploadError && (
-            <p className="mt-2 text-xs text-rose-600">{uploadError}</p>
-          )}
+          {uploadError && <p className="mt-2 text-xs text-rose-600">{uploadError}</p>}
 
-          {/* Bio display or inline editor */}
           {editingBio ? (
             <div className="mt-4 p-3.5 bg-surface-container-low border border-outline-variant/60 space-y-2.5">
               <div>
@@ -285,7 +383,7 @@ export default function UserProfileView({
                 <textarea
                   value={bioDraft}
                   onChange={(e) => setBioDraft(e.target.value)}
-                  maxLength={200}
+                  maxLength={280}
                   rows={2}
                   placeholder="Ví dụ: Đang ôn JLPT N3, thích đọc báo NHK và luyện kaiwa mỗi tối..."
                   className="w-full bg-surface-container-lowest border border-outline-variant/70 px-3 py-2 text-xs text-on-surface focus:outline-none focus:border-primary"
@@ -299,7 +397,7 @@ export default function UserProfileView({
                   type="text"
                   value={goalDraft}
                   onChange={(e) => setGoalDraft(e.target.value)}
-                  maxLength={120}
+                  maxLength={160}
                   placeholder="Ví dụ: Đỗ JLPT N3 kỳ tháng 7"
                   className="w-full bg-surface-container-lowest border border-outline-variant/70 px-3 py-1.5 text-xs text-on-surface focus:outline-none focus:border-primary"
                 />
@@ -314,21 +412,22 @@ export default function UserProfileView({
                 </button>
                 <button
                   type="button"
+                  disabled={savingBio}
                   onClick={handleSaveBio}
-                  className="px-3.5 py-1 bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="px-3.5 py-1 bg-primary text-on-primary text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
-                  <Check size={13} />
+                  {savingBio ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
                   <span>Lưu hồ sơ</span>
                 </button>
               </div>
             </div>
           ) : (
-            (extras.bio || extras.studyGoal) && (
+            (profile?.bio || profile?.studyGoal) && (
               <div className="mt-3 space-y-1 text-xs text-on-surface-variant">
-                {extras.bio && <p className="leading-relaxed">{extras.bio}</p>}
-                {extras.studyGoal && (
+                {profile.bio && <p className="leading-relaxed">{profile.bio}</p>}
+                {profile.studyGoal && (
                   <p className="inline-flex items-center gap-1.5 text-primary font-semibold">
-                    <Target size={13} /> Mục tiêu: {extras.studyGoal}
+                    <Target size={13} /> Mục tiêu: {profile.studyGoal}
                   </p>
                 )}
               </div>
@@ -361,7 +460,6 @@ export default function UserProfileView({
         </div>
       </div>
 
-      {/* Tab Content */}
       {activeTab === 'posts' && (
         <div className="space-y-4">
           {isSelf && (
@@ -395,7 +493,7 @@ export default function UserProfileView({
           </div>
           {allPhotos.length === 0 ? (
             <p className="text-xs text-outline py-6 text-center">
-              Chưa có ảnh nào được đăng. Các ảnh bạn đăng kèm bài viết sẽ tự động hiển thị tại đây.
+              Chưa có ảnh nào được đăng. Các ảnh đăng kèm bài viết sẽ tự động hiển thị tại đây.
             </p>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -438,7 +536,7 @@ export default function UserProfileView({
               <div>
                 <p className="text-[10px] uppercase text-outline font-bold">Mục tiêu JLPT</p>
                 <p className="font-bold text-on-surface">
-                  {extras.studyGoal || (isSelf ? user?.targetLevel : null) || 'Chưa cập nhật'}
+                  {profile?.studyGoal || profile?.targetLevel || (isSelf ? user?.targetLevel : null) || 'Chưa cập nhật'}
                 </p>
               </div>
             </div>

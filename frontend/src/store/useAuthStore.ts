@@ -146,6 +146,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         clearUserLocalProgress();
       }
       localStorage.setItem('nippon_current_user_email', userEmail.toLowerCase());
+      localStorage.removeItem('user_avatar_global');
 
       const resolvedLevel = (data.user.jlptLevel || 'STARTER').toUpperCase();
       localStorage.setItem('nippon_user_level', resolvedLevel);
@@ -195,6 +196,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       const token = data.accessToken;
       const userEmail = data.user.email || data.user.username;
       localStorage.setItem('nippon_current_user_email', userEmail.toLowerCase());
+      localStorage.removeItem('user_avatar_global');
       localStorage.setItem('nippon_user_level', 'STARTER');
 
       const user = {
@@ -282,6 +284,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     localStorage.removeItem('token');
     sessionStorage.removeItem('token');
     localStorage.removeItem('nippon_current_user_email');
+    localStorage.removeItem('user_avatar_global');
     set({
       user: null,
       token: null,
@@ -304,14 +307,19 @@ export const useAuthStore = create<AuthState>((set) => ({
         clearUserLocalProgress();
       }
       localStorage.setItem('nippon_current_user_email', userEmail.toLowerCase());
+      localStorage.removeItem('user_avatar_global');
 
       const resolvedLevel = (data.jlptLevel || 'STARTER').toUpperCase();
       localStorage.setItem('nippon_user_level', resolvedLevel);
 
-      const cachedAvatar = localStorage.getItem(`user_avatar_${data.email || data.id}`) || data.avatarUrl;
+      localStorage.removeItem('user_avatar_global');
+      const serverOrCachedAvatar =
+        data.avatarUrl ||
+        localStorage.getItem(`user_avatar_${data.email || data.id}`) ||
+        undefined;
       const user = {
         ...data,
-        avatarUrl: cachedAvatar || data.avatarUrl,
+        avatarUrl: serverOrCachedAvatar,
         username: data.fullName || data.email,
         role: data.role?.toLowerCase(),
         jlptLevel: resolvedLevel,
@@ -400,7 +408,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       if (currentUser) {
         localStorage.setItem(`user_avatar_${currentUser.email || currentUser.id}`, avatarUrl);
       }
-      localStorage.setItem('user_avatar_global', avatarUrl);
+      localStorage.removeItem('user_avatar_global');
       await axiosClient.put('/auth/avatar', { avatarUrl });
     } catch (e) {
       console.error('Failed to sync avatar to backend:', e);

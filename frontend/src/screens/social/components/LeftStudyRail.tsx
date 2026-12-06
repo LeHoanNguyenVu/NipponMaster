@@ -20,6 +20,7 @@ interface LeftStudyRailProps {
   streakState: StreakState;
   isStarter: boolean;
   beginnerCompletedCount: number;
+  pendingFriendRequestCount?: number;
   activeView: SocialViewMode;
   onSelectView: (view: SocialViewMode) => void;
   onOpenFlashcardModal: () => void;
@@ -33,6 +34,7 @@ export default function LeftStudyRail({
   streakState,
   isStarter,
   beginnerCompletedCount,
+  pendingFriendRequestCount = 0,
   activeView,
   onSelectView,
   onOpenFlashcardModal,
@@ -150,9 +152,15 @@ export default function LeftStudyRail({
                 style={{ borderRadius: '4px' }}
               >
                 <span
-                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${item.iconBg} ${item.iconColor}`}
+                  className={`relative w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${item.iconBg} ${item.iconColor}`}
                 >
                   <Icon size={18} />
+                  {item.id === 'friends' && pendingFriendRequestCount > 0 && (
+                    <span
+                      aria-label={`${pendingFriendRequestCount} lời mời kết bạn`}
+                      className="absolute top-0 right-0 w-2.5 h-2.5 rounded-full bg-rose-600 ring-2 ring-surface-container-lowest"
+                    />
+                  )}
                 </span>
                 <span className="truncate">{item.label}</span>
               </button>

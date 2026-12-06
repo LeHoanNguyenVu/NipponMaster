@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import SettingsModal from './SettingsModal';
-import { useAuthStore } from '../store/useAuthStore';
+import { useAuthStore, resolveUserAvatar } from '../store/useAuthStore';
 import { useThemeStore, THEME_CATALOG } from '../store/useThemeStore';
 import { useNotificationStore, type NotificationItem } from '../store/useNotificationStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -127,7 +127,11 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
     };
   }, []);
 
-  const userAvatar = user?.avatarUrl || (user?.email ? localStorage.getItem(`user_avatar_${user.email}`) : null) || (user?.id ? localStorage.getItem(`user_avatar_${user.id}`) : null) || localStorage.getItem('user_avatar_global');
+  const userAvatar = resolveUserAvatar(user);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [userAvatar, user?.id]);
 
   const role = (user?.role || '').toLowerCase();
   const isAdmin = role === 'admin' || role === 'system';

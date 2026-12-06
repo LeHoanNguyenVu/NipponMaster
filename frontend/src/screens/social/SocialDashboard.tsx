@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bookmark,
@@ -15,12 +15,13 @@ import {
 } from 'lucide-react';
 import type { ScreenType } from '../../App';
 import type { ReadingArticleCard } from '../../api/readingApi';
-import type { SocialAuthor } from '../../api/socialApi';
+import { socialApi, type FriendUser, type SocialAuthor } from '../../api/socialApi';
 import type { FlashcardItem } from '../../data/flashcardMnemonics';
 import type { StreakState } from '../../utils/streakManager';
 import { useSocialStore } from '../../store/useSocialStore';
 import QuickFlashcardWidget from '../../components/dashboard/QuickFlashcardWidget';
 import LeftStudyRail, { type SocialViewMode } from './components/LeftStudyRail';
+import StoriesBar from './components/StoriesBar';
 import PostComposer from './components/PostComposer';
 import ReelsStrip from './components/ReelsStrip';
 import PostCard from './components/PostCard';
@@ -83,6 +84,53 @@ export default function SocialDashboard({
   const [viewingAuthor, setViewingAuthor] = useState<SocialAuthor | null>(null);
   const [searchDraft, setSearchDraft] = useState(searchQuery);
   const [showFlashcardModal, setShowFlashcardModal] = useState(false);
+  const [friends, setFriends] = useState<FriendUser[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendUser[]>([]);
+
+  const refreshFriends = useCallback(async () => {
+    try {
+      const [friendList, reqRes] = await Promise.all([
+        socialApi.listFriends(),
+        socialApi.listFriendRequests(),
+      ]);
+      setFriends(friendList);
+      setIncomingRequests(reqRes.incoming);
+    } catch {
+      // Nếu backend chưa migrate V41, giữ danh sách rỗng để không vỡ bảng tin
+    }
+  }, []);
+
+  // Presence Heartbeat mỗi 45s (tự dừng khi tab ẩn để tiết kiệm tài nguyên) + làm mới trạng thái online bạn bè
+  useEffect(() => {
+    const ping = () => {
+      if (document.visibilityState === 'visible') {
+        socialApi.sendHeartbeat().catch(() => {});
+      }
+    };
+    ping();
+    refreshFriends();
+
+    const heartbeatTimer = window.setInterval(ping, 45_000);
+    const presenceRefreshTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshFriends();
+      }
+    }, 60_000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        ping();
+        refreshFriends();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(heartbeatTimer);
+      window.clearInterval(presenceRefreshTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refreshFriends]);
 
   // Đồng bộ view với URL hash để nút Back/Forward của trình duyệt & chuột hoạt động mượt
   useEffect(() => {
@@ -163,7 +211,15 @@ export default function SocialDashboard({
                 }`}
                 style={{ borderRadius: '3px' }}
               >
-                <Icon size={13} />
+                <span className="relative inline-flex">
+                  <Icon size={13} />
+                  {item.id === 'friends' && incomingRequests.length > 0 && (
+                    <span
+                      aria-label={`${incomingRequests.length} lời mời kết bạn`}
+                      className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-rose-600"
+                    />
+                  )}
+                </span>
                 <span>{item.label}</span>
               </button>
             );
@@ -195,6 +251,7 @@ export default function SocialDashboard({
             streakState={streakState}
             isStarter={isStarter}
             beginnerCompletedCount={beginnerCompletedCount}
+            pendingFriendRequestCount={incomingRequests.length}
             activeView={activeView}
             onSelectView={(v) => switchView(v, null)}
             onOpenFlashcardModal={() => setShowFlashcardModal(true)}
@@ -211,11 +268,16 @@ export default function SocialDashboard({
                 streakState={streakState}
                 onBackToFeed={() => switchView('feed')}
                 onSelectAuthor={handleOpenAuthorProfile}
+                onFriendsChanged={refreshFriends}
               />
             )}
 
             {activeView === 'friends' && (
-              <FriendsHubView onBackToFeed={() => switchView('feed')} />
+              <FriendsHubView
+                onBackToFeed={() => switchView('feed')}
+                onSelectAuthor={handleOpenAuthorProfile}
+                onFriendsChanged={refreshFriends}
+              />
             )}
 
             {activeView === 'groups' && (
@@ -252,6 +314,13 @@ export default function SocialDashboard({
                   </div>
                 ) : (
                   <>
+                    {/* 0. Study Stories 24h */}
+                    <StoriesBar
+                      streakDays={streakState.currentStreak}
+                      levelDisplay={levelDisplay}
+                      onSelectAuthor={handleOpenAuthorProfile}
+                    />
+
                     {/* 1. Post Composer */}
                     <PostComposer />
 
@@ -443,11 +512,22 @@ export default function SocialDashboard({
           <RightSocialRail
             recommendedArticle={recommendedArticle}
             activeJlpt={jlptTag}
+            friends={friends}
+            incomingRequests={incomingRequests}
             onSelectJlpt={(next) => {
               if (activeView !== 'feed') switchView('feed');
               setFilters({ jlptTag: next });
             }}
             onOpenFriends={() => switchView('friends')}
+            onSelectAuthor={handleOpenAuthorProfile}
+            onAcceptRequest={async (userId) => {
+              await socialApi.acceptFriendRequest(userId);
+              await refreshFriends();
+            }}
+            onDeclineRequest={async (userId) => {
+              await socialApi.removeOrCancelFriend(userId);
+              await refreshFriends();
+            }}
             onNavigate={onNavigate}
           />
         </div>

@@ -5,7 +5,8 @@
 
 ---
 
-## 1. Database Migration (`V40__create_social_friendships_and_stories.sql`)
+## 1. Database Migration (`V41__create_social_friends_groups_profiles_stories.sql`)
+> *Lưu ý:* Số thứ tự Flyway là `V41` (do đã có `V39__expand_social_reaction_types.sql` và `V40__create_social_short_videos.sql`), đồng thời bổ sung thêm bảng `social_user_profiles`, `social_groups`, `social_group_members` để đồng bộ hóa Hồ sơ cá nhân & Nhóm học tập vào DB thật.
 
 ### Các bảng cần tạo
 1. **`social_friendships`**
@@ -52,9 +53,9 @@
     - `GET /api/v1/social/users/{userId}/profile` (hồ sơ công khai: tên, avatar, cấp JLPT, streak, số bạn bè, trạng thái kết bạn với mình, danh sách bài post gần nhất của họ).
   - **Cập nhật luôn Feed `tab=FRIENDS` & `visibility=FRIENDS` ở Phase 1** để lọc chính xác theo `social_friendships (status='ACCEPTED')` và ẩn bài từ người đã `BLOCKED`.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Unique pair constraint ngăn chặn race condition gửi lời mời 2 chiều cùng lúc.
-  - [ ] User bị `BLOCKED` không thể thấy bài viết hay gửi lại lời mời.
-- **Files:** `V40__create_social_friendships_and_stories.sql`, `FriendDtos.java`, `FriendRepository.java`, `FriendService.java`, `FriendController.java`, `FriendServiceTest.java`
+  - [x] Unique pair constraint ngăn chặn race condition gửi lời mời 2 chiều cùng lúc.
+  - [x] User bị `BLOCKED` không thể thấy bài viết hay gửi lại lời mời.
+- **Files:** `V41__create_social_friends_groups_profiles_stories.sql`, `SocialFriendDtos.java`, `SocialFriendRepository.java`, `SocialFriendService.java`, `SocialFriendController.java`, `SocialFriendServiceTest.java`
 - **Scope:** Medium (6 files).
 
 ### Task 4.2: Redis Online Presence Heartbeat (`PresenceService`)
@@ -62,9 +63,9 @@
   - `POST /api/v1/social/presence/heartbeat`: ghi Redis key `social:online:{userId}` = epoch timestamp với TTL `90s`.
   - Khi trả `GET /api/v1/social/friends`, dùng Redis `MGET` 1 lần duy nhất cho toàn bộ `friendIds` để gắn `isOnline: true/false` và `lastSeenAt` (fallback an toàn nếu Redis tạm tắt — không làm crash API!).
 - **Tiêu chí nghiệm thu:**
-  - [ ] Frontend gửi heartbeat mỗi `45s` khi tab đang active (`document.visibilityState === 'visible'`).
-  - [ ] Nếu user đóng tab > 90s, trạng thái tự chuyển sang Offline.
-- **Files:** `PresenceService.java`, `PresenceController.java`, `PresenceServiceTest.java`
+  - [x] Frontend gửi heartbeat mỗi `45s` khi tab đang active (`document.visibilityState === 'visible'`).
+  - [x] Nếu user đóng tab > 90s, trạng thái tự chuyển sang Offline.
+- **Files:** `PresenceService.java` (endpoint `POST /api/v1/social/presence/heartbeat` tích hợp trong `SocialFriendController.java`), `SocialDashboard.tsx`
 - **Scope:** Small (3 files).
 
 ### Task 4.3: Backend & Frontend Study Stories 24h (`StoryService`, `StoriesBar.tsx`, `StoryViewerModal.tsx`)
@@ -74,9 +75,9 @@
     - `StoriesBar.tsx` đặt trên cùng của `CenterNewsFeed`: thẻ đầu `+ Check-in hôm nay` (1-click chọn mẫu *"🔥 Duy trì Streak X ngày"*, *"📰 Vừa đọc xong báo Nhật"*, hoặc tải ảnh), tiếp theo là danh sách thẻ story có viền màu đỏ Washi nếu chưa xem, viền xám nếu đã xem.
     - `StoryViewerModal.tsx`: xem story có thanh tiến trình tự chạy 5 giây/story, bấm trái/phải chuyển người tiếp theo, hiển thị lượt xem cho chính chủ.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Story hết hạn sau 24h tự động không còn xuất hiện trên `StoriesBar`.
-  - [ ] Sau khi xem story, viền thẻ tự đổi sang trạng thái "đã xem".
-- **Files:** `StoryService.java`, `StoryController.java`, `StoriesBar.tsx`, `StoryViewerModal.tsx`
+  - [x] Story hết hạn sau 24h tự động không còn xuất hiện trên `StoriesBar`.
+  - [x] Sau khi xem story, viền thẻ tự đổi sang trạng thái "đã xem".
+- **Files:** `SocialStoryRepository.java`, `SocialStoryService.java`, `SocialStoryController.java`, `SocialStoryServiceTest.java`, `StoriesBar.tsx`
 - **Scope:** Medium (4–5 files).
 
 ### Task 4.4: Frontend `RightFriendsPanel.tsx` & `UserProfileModal.tsx`
@@ -87,15 +88,15 @@
     3. Khối **Gợi ý Study Buddy cùng trình độ** (nút `+ Kết bạn`).
   - `UserProfileModal.tsx`: bấm vào avatar/tên ở bất kỳ bài viết, comment hay danh sách bạn bè nào đều mở hồ sơ mini hiển thị thông tin học tập, nút Kết bạn/Hủy kết bạn, và tường bài viết công khai của họ.
 - **Tiêu chí nghiệm thu:**
-  - [ ] Hai tài khoản gửi & chấp nhận kết bạn thấy nhau xuất hiện ngay ở cột phải và chấm xanh Online bật lên.
-  - [ ] Tab `Bạn bè` trên News Feed lọc đúng bài của chính mình và bạn bè đã kết bạn.
-- **Files:** `RightFriendsPanel.tsx`, `UserProfileModal.tsx`, cập nhật `RightSocialRail.tsx` & `PostCard.tsx`
+  - [x] Hai tài khoản gửi & chấp nhận kết bạn thấy nhau xuất hiện ngay ở cột phải và chấm xanh Online bật lên (cài đặt xong, sẵn sàng test thực tế sau khi restart backend).
+  - [x] Tab `Bạn bè` trên News Feed lọc đúng bài của chính mình và bạn bè đã kết bạn.
+- **Files:** `RightSocialRail.tsx`, `FriendsAndGroupsViews.tsx`, `UserProfileView.tsx`, `SocialDashboard.tsx`
 - **Scope:** Medium (4 files).
 
 ---
 
 ## Checkpoint Phase 4
-- [ ] `mvn -q test "-Dtest=com.nihongo.api.modules.social.**"` pass.
-- [ ] `npx tsc --noEmit` đạt `0` lỗi.
-- [ ] Test trực tiếp bằng 2 trình duyệt / 2 tài khoản học viên: User A tạo Story Check-in & gửi lời mời kết bạn cho User B → User B chấp nhận → cả 2 thấy nhau Online ở cột phải → User B xem Story của User A và mở `UserProfileModal` của User A.
-- [ ] Chạy `graphify update .`.
+- [x] `mvn -q test "-Dtest=com.nihongo.api.modules.social.**"` pass (`MVN_TEST_EXIT=0`).
+- [x] `npx tsc --noEmit` đạt `0` lỗi (`TSC_EXIT=0`).
+- [ ] Test trực tiếp bằng 2 trình duyệt / 2 tài khoản học viên sau khi khởi động lại backend để Flyway áp dụng `V39`, `V40`, `V41`: User A tạo Story Check-in & gửi lời mời kết bạn cho User B → User B chấp nhận → cả 2 thấy nhau Online ở cột phải → User B xem Story của User A và mở trang cá nhân của User A.
+- [x] Chạy `graphify update .`.

@@ -194,9 +194,13 @@ public class SocialPostService {
 
     private PostMeta requireVisibleActivePost(Long postId, Long viewerId, boolean viewerIsAdmin) {
         PostMeta meta = requireActivePost(postId);
-        if ("FRIENDS".equals(meta.visibility()) && !meta.authorId().equals(viewerId) && !viewerIsAdmin) {
-            // Phase 4 sẽ mở rộng kiểm tra bạn bè ACCEPTED
-            throw new AccessDeniedException("Bạn không có quyền xem bài viết này");
+        if (!viewerIsAdmin && !meta.authorId().equals(viewerId)) {
+            if (repository.isBlockedBetween(viewerId, meta.authorId())) {
+                throw new AccessDeniedException("Bạn không có quyền xem bài viết này");
+            }
+            if ("FRIENDS".equals(meta.visibility()) && !repository.areFriends(viewerId, meta.authorId())) {
+                throw new AccessDeniedException("Bài viết này chỉ hiển thị với bạn bè");
+            }
         }
         return meta;
     }

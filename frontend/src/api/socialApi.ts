@@ -118,6 +118,79 @@ export interface VideoComment {
   createdAt: string;
 }
 
+export type FriendshipStatus =
+  | 'NONE'
+  | 'PENDING_SENT'
+  | 'PENDING_RECEIVED'
+  | 'ACCEPTED'
+  | 'BLOCKED'
+  | 'SELF';
+
+export interface FriendUser {
+  id: number;
+  fullName: string;
+  avatarUrl?: string | null;
+  jlptLevel?: string | null;
+  targetLevel?: string | null;
+  role?: string | null;
+  bio?: string | null;
+  online: boolean;
+  friendshipStatus: FriendshipStatus;
+  connectedAt?: string | null;
+}
+
+export interface FriendRequestsResponse {
+  incoming: FriendUser[];
+  outgoing: FriendUser[];
+}
+
+export interface UserProfile {
+  id: number;
+  fullName: string;
+  avatarUrl?: string | null;
+  jlptLevel?: string | null;
+  targetLevel?: string | null;
+  role?: string | null;
+  coverUrl?: string | null;
+  bio?: string | null;
+  studyGoal?: string | null;
+  friendCount: number;
+  postCount: number;
+  online: boolean;
+  friendshipStatus: FriendshipStatus;
+}
+
+export interface StudyGroup {
+  id: number;
+  name: string;
+  description?: string | null;
+  jlptTag: string;
+  creatorId: number;
+  creatorName: string;
+  memberCount: number;
+  joined: boolean;
+  owner: boolean;
+  createdAt: string;
+}
+
+export type StoryType = 'STREAK_CHECKIN' | 'PHOTO' | 'QUOTE' | 'MILESTONE';
+export type StoryTheme = 'WASHI_CRIMSON' | 'MATCHA_ZEN' | 'INDIGO_NIGHT' | 'SAKURA_DAWN';
+
+export interface SocialStory {
+  id: number;
+  author: SocialAuthor;
+  storyType: StoryType | string;
+  caption?: string | null;
+  imageUrl?: string | null;
+  bgTheme: StoryTheme | string;
+  metadata?: Record<string, unknown>;
+  viewCount: number;
+  viewedByMe: boolean;
+  owner: boolean;
+  expiresAt: string;
+  createdAt: string;
+}
+
 export interface ListPostsParams {
   tab?: SocialFeedTab;
   jlpt?: string | null;
@@ -358,5 +431,110 @@ export const socialApi = {
 
   async deleteVideoComment(commentId: number): Promise<void> {
     await axiosClient.delete(`/social/videos/comments/${commentId}`);
+  },
+
+  // --- Phase 4: Presence, Friends, Profiles, Groups & Stories ---
+
+  async sendHeartbeat(): Promise<void> {
+    await axiosClient.post('/social/presence/heartbeat');
+  },
+
+  async listFriends(): Promise<FriendUser[]> {
+    const res = await axiosClient.get('/social/friends');
+    return unwrap<FriendUser[]>(res) || [];
+  },
+
+  async listFriendRequests(): Promise<FriendRequestsResponse> {
+    const res = await axiosClient.get('/social/friends/requests');
+    const data = unwrap<FriendRequestsResponse>(res);
+    return {
+      incoming: data?.incoming || [],
+      outgoing: data?.outgoing || [],
+    };
+  },
+
+  async listSuggestions(limit = 8): Promise<FriendUser[]> {
+    const res = await axiosClient.get('/social/friends/suggestions', { params: { limit } });
+    return unwrap<FriendUser[]>(res) || [];
+  },
+
+  async searchUsers(q: string): Promise<FriendUser[]> {
+    const res = await axiosClient.get('/social/users/search', { params: { q } });
+    return unwrap<FriendUser[]>(res) || [];
+  },
+
+  async sendFriendRequest(targetUserId: number): Promise<void> {
+    await axiosClient.post(`/social/friends/request/${targetUserId}`);
+  },
+
+  async acceptFriendRequest(requesterId: number): Promise<void> {
+    await axiosClient.post(`/social/friends/accept/${requesterId}`);
+  },
+
+  async removeOrCancelFriend(otherUserId: number): Promise<void> {
+    await axiosClient.delete(`/social/friends/${otherUserId}`);
+  },
+
+  async blockUser(targetUserId: number): Promise<void> {
+    await axiosClient.post(`/social/friends/block/${targetUserId}`);
+  },
+
+  async getUserProfile(userId: number): Promise<UserProfile> {
+    const res = await axiosClient.get(`/social/users/${userId}/profile`);
+    return unwrap<UserProfile>(res);
+  },
+
+  async updateOwnProfile(payload: {
+    coverUrl?: string | null;
+    bio?: string | null;
+    studyGoal?: string | null;
+  }): Promise<UserProfile> {
+    const res = await axiosClient.put('/social/profile', payload);
+    return unwrap<UserProfile>(res);
+  },
+
+  async listGroups(q?: string): Promise<StudyGroup[]> {
+    const res = await axiosClient.get('/social/groups', { params: q ? { q } : undefined });
+    return unwrap<StudyGroup[]>(res) || [];
+  },
+
+  async createGroup(payload: { name: string; description?: string; jlptTag: string }): Promise<StudyGroup> {
+    const res = await axiosClient.post('/social/groups', payload);
+    return unwrap<StudyGroup>(res);
+  },
+
+  async joinGroup(groupId: number): Promise<StudyGroup> {
+    const res = await axiosClient.post(`/social/groups/${groupId}/join`);
+    return unwrap<StudyGroup>(res);
+  },
+
+  async leaveGroup(groupId: number): Promise<StudyGroup> {
+    const res = await axiosClient.delete(`/social/groups/${groupId}/leave`);
+    return unwrap<StudyGroup>(res);
+  },
+
+  async listStories(): Promise<SocialStory[]> {
+    const res = await axiosClient.get('/social/stories');
+    return unwrap<SocialStory[]>(res) || [];
+  },
+
+  async createStory(payload: {
+    storyType: StoryType;
+    caption?: string | null;
+    imageUrl?: string | null;
+    bgTheme?: StoryTheme;
+    metadata?: Record<string, unknown>;
+  }): Promise<SocialStory> {
+    const res = await axiosClient.post('/social/stories', payload);
+    return unwrap<SocialStory>(res);
+  },
+
+  async markStoryViewed(storyId: number): Promise<{ storyId: number; viewCount: number; viewedByMe: boolean }> {
+    const res = await axiosClient.post(`/social/stories/${storyId}/view`);
+    return unwrap(res);
+  },
+
+  async deleteStory(storyId: number): Promise<void> {
+    await axiosClient.delete(`/social/stories/${storyId}`);
   },
 };
