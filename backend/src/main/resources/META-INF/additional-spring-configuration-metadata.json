@@ -1,170 +1,36 @@
 {
   "properties": [
-    {
-      "name": "spring.flyway.enabled",
-      "type": "java.lang.Boolean",
-      "description": "Bật/Tắt tính năng Flyway Database Migration."
-    },
-    {
-      "name": "spring.flyway.baseline-on-migrate",
-      "type": "java.lang.Boolean",
-      "description": "Tự động baseline database nếu đã có dữ liệu từ trước."
-    },
-    {
-      "name": "spring.flyway.baseline-version",
-      "type": "java.lang.String",
-      "description": "Phiên bản baseline khởi đầu của Flyway."
-    },
-    {
-      "name": "spring.flyway.locations",
-      "type": "java.lang.String",
-      "description": "Đường dẫn chứa các file SQL Migration."
-    },
-    {
-      "name": "gemini.api.key",
-      "type": "java.lang.String",
-      "description": "Danh sách API Key Google Gemini (ngăn cách bằng dấu phẩy)."
-    },
-    {
-      "name": "gemini.model",
-      "type": "java.lang.String",
-      "description": "Model Gemini mặc định dùng cho dịch thuật và AI."
-    },
-    {
-      "name": "jwt.secret",
-      "type": "java.lang.String",
-      "description": "Mã khóa bí mật dùng để mã hóa và giải mã JWT Tokens."
-    },
-    {
-      "name": "jwt.expiration-ms",
-      "type": "java.lang.Long",
-      "description": "Thời gian sống (milliseconds) của JWT Token."
-    },
-    {
-      "name": "stripe.api.key",
-      "type": "java.lang.String",
-      "description": "Secret API Key cho dịch vụ thanh toán Stripe."
-    },
-    {
-      "name": "stripe.webhook.secret",
-      "type": "java.lang.String",
-      "description": "Webhook signing secret cho Stripe."
-    },
-    {
-      "name": "supabase.url",
-      "type": "java.lang.String",
-      "description": "URL dự án Supabase Storage."
-    },
-    {
-      "name": "supabase.key",
-      "type": "java.lang.String",
-      "description": "Service Key cho Supabase Storage."
-    },
-    {
-      "name": "supabase.storage.bucket",
-      "type": "java.lang.String",
-      "description": "Tên bucket mặc định trên Supabase Storage."
-    },
-    {
-      "name": "reading.ingest.enabled",
-      "type": "java.lang.Boolean",
-      "defaultValue": false,
-      "description": "Bật/tắt job ingest bài đọc báo Nhật tự động hằng ngày."
-    },
-    {
-      "name": "reading.ingest.cron",
-      "type": "java.lang.String",
-      "defaultValue": "0 0 6 * * *",
-      "description": "Biểu thức cron chạy job ingest bài đọc định kỳ."
-    },
-    {
-      "name": "reading.ingest.max-events-per-run",
-      "type": "java.lang.Integer",
-      "defaultValue": 5,
-      "description": "Số sự kiện tối đa sinh bài trong mỗi lần chạy ingest."
-    },
-    {
-      "name": "reading.ingest.target-levels",
-      "type": "java.lang.String",
-      "defaultValue": "N5,N3,N1",
-      "description": "Danh sách cấp độ JLPT mục tiêu cần sinh cho mỗi sự kiện."
-    },
-    {
-      "name": "reading.rss.enabled-sources",
-      "type": "java.lang.String",
-      "description": "Kill-switch danh sách mã nguồn RSS trong whitelist được phép lấy tin."
-    },
-    {
-      "name": "reading.copyright.max-8gram-overlap",
-      "type": "java.lang.Double",
-      "defaultValue": 0.1,
-      "description": "Ngưỡng tỉ lệ trùng lặp 8-gram tối đa cho phép so với RSS gốc (mặc định 0.10 = 10%)."
-    },
-    {
-      "name": "reading.level.vocab-coverage",
-      "type": "java.lang.Double",
-      "defaultValue": 0.84,
-      "description": "Ngưỡng độ phủ từ vựng tối thiểu để xác định cấp độ JLPT của bài đọc."
-    },
-    {
-      "name": "reading.level.kanji-coverage",
-      "type": "java.lang.Double",
-      "defaultValue": 0.84,
-      "description": "Ngưỡng độ phủ Kanji tối thiểu để xác định cấp độ JLPT của bài đọc."
-    },
-    {
-      "name": "reading.level.sent-len-n5",
-      "type": "java.lang.Double",
-      "defaultValue": 22.0,
-      "description": "Độ dài câu trung bình tối đa (ký tự) của bài đọc N5."
-    },
-    {
-      "name": "reading.level.sent-len-n4",
-      "type": "java.lang.Double",
-      "defaultValue": 30.0,
-      "description": "Độ dài câu trung bình tối đa (ký tự) của bài đọc N4."
-    },
-    {
-      "name": "reading.level.sent-len-n3",
-      "type": "java.lang.Double",
-      "defaultValue": 41.0,
-      "description": "Độ dài câu trung bình tối đa (ký tự) của bài đọc N3."
-    },
-    {
-      "name": "reading.level.sent-len-n2",
-      "type": "java.lang.Double",
-      "defaultValue": 53.0,
-      "description": "Độ dài câu trung bình tối đa (ký tự) của bài đọc N2."
-    },
-    {
-      "name": "reading.level.llm-second-opinion-enabled",
-      "type": "java.lang.Boolean",
-      "defaultValue": true,
-      "description": "Bật/tắt gọi Gemini đánh giá ý kiến thứ hai cho bộ phân loại cấp độ JLPT."
-    },
-    {
-      "name": "reading.audio.bucket",
-      "type": "java.lang.String",
-      "defaultValue": "reading-audio",
-      "description": "Tên bucket Supabase Storage lưu audio từng câu của module Luyện Đọc."
-    },
-    {
-      "name": "reading.audio.tts-model",
-      "type": "java.lang.String",
-      "defaultValue": "gemini-2.5-flash-preview-tts",
-      "description": "Model Gemini TTS sử dụng để sinh giọng đọc phát thanh viên Kore/Puck."
-    },
-    {
-      "name": "reading.retention.days",
-      "type": "java.lang.Integer",
-      "defaultValue": 7,
-      "description": "Số ngày lưu giữ bài báo trên trang Luyện Đọc trước khi tự ẩn/xóa (mặc định 7 ngày)."
-    },
-    {
-      "name": "reading.retention.cleanup-enabled",
-      "type": "java.lang.Boolean",
-      "defaultValue": true,
-      "description": "Bật/tắt tác vụ tự dọn bài báo cũ quá hạn lưu trữ hằng ngày."
-    }
+    { "name": "gemini.api.key", "type": "java.lang.String", "description": "Google Gemini API key." },
+    { "name": "gemini.model", "type": "java.lang.String", "description": "Default Gemini model name." },
+    { "name": "jwt.secret", "type": "java.lang.String", "description": "Secret key used to sign JWT tokens." },
+    { "name": "jwt.expiration-ms", "type": "java.lang.Long", "description": "JWT access token lifetime in milliseconds." },
+    { "name": "stripe.api.key", "type": "java.lang.String", "description": "Stripe secret API key." },
+    { "name": "stripe.webhook.secret", "type": "java.lang.String", "description": "Stripe webhook signing secret." },
+    { "name": "supabase.url", "type": "java.lang.String", "description": "Supabase project base URL." },
+    { "name": "supabase.key", "type": "java.lang.String", "description": "Supabase service/anon key." },
+    { "name": "supabase.storage.bucket", "type": "java.lang.String", "description": "Default Supabase Storage bucket." },
+    { "name": "reading.ingest.enabled", "type": "java.lang.Boolean", "description": "Enable scheduled Japanese news ingestion." },
+    { "name": "reading.ingest.cron", "type": "java.lang.String", "description": "Cron schedule for reading news ingestion." },
+    { "name": "reading.ingest.max-events-per-run", "type": "java.lang.Integer", "description": "Maximum news events ingested per run." },
+    { "name": "reading.ingest.target-levels", "type": "java.lang.String", "description": "Comma-separated JLPT levels to generate." },
+    { "name": "reading.rss.enabled-sources", "type": "java.lang.String", "description": "Comma-separated RSS source keys." },
+    { "name": "reading.copyright.max-8gram-overlap", "type": "java.lang.Double", "description": "Max allowed 8-gram overlap ratio." },
+    { "name": "reading.level.vocab-coverage", "type": "java.lang.Double", "description": "Target JLPT vocabulary coverage ratio." },
+    { "name": "reading.level.kanji-coverage", "type": "java.lang.Double", "description": "Target JLPT kanji coverage ratio." },
+    { "name": "reading.level.sent-len-n5", "type": "java.lang.Integer", "description": "Target sentence length for N5." },
+    { "name": "reading.level.sent-len-n4", "type": "java.lang.Integer", "description": "Target sentence length for N4." },
+    { "name": "reading.level.sent-len-n3", "type": "java.lang.Integer", "description": "Target sentence length for N3." },
+    { "name": "reading.level.sent-len-n2", "type": "java.lang.Integer", "description": "Target sentence length for N2." },
+    { "name": "reading.level.llm-second-opinion-enabled", "type": "java.lang.Boolean", "description": "Enable LLM second opinion level verification." },
+    { "name": "reading.audio.bucket", "type": "java.lang.String", "description": "Supabase Storage bucket for reading TTS audio." },
+    { "name": "reading.audio.tts-model", "type": "java.lang.String", "description": "Ordered Gemini TTS model candidates." },
+    { "name": "reading.image.gemini-api-key", "type": "java.lang.String", "description": "Dedicated Gemini key for reading image generation." },
+    { "name": "reading.image.gemini-model", "type": "java.lang.String", "description": "Gemini image generation model name." },
+    { "name": "reading.image.bucket", "type": "java.lang.String", "description": "Supabase Storage bucket for reading cover images." },
+    { "name": "reading.image.pexels-api-key", "type": "java.lang.String", "description": "Optional Pexels API key for stock cover images." },
+    { "name": "reading.retention.days", "type": "java.lang.Integer", "description": "Number of days to retain reading articles." },
+    { "name": "reading.retention.cleanup-enabled", "type": "java.lang.Boolean", "description": "Enable scheduled cleanup of expired reading articles." },
+    { "name": "social.media.bucket", "type": "java.lang.String", "description": "Supabase Storage bucket for Social images." },
+    { "name": "social.video.bucket", "type": "java.lang.String", "description": "Supabase Storage bucket for Social short videos." }
   ]
 }

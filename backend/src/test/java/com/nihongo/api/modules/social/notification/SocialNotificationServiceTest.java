@@ -19,7 +19,7 @@ class SocialNotificationServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SocialNotificationService(repository);
+        service = new SocialNotificationService(repository, null, null);
     }
 
     @Test

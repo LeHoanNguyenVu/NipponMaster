@@ -6,6 +6,7 @@ import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
 import com.nihongo.api.common.storage.StorageService;
 import com.nihongo.api.modules.social.common.CursorPageDto;
+import com.nihongo.api.modules.social.common.SocialCacheService;
 import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits.DetectedMedia;
@@ -15,7 +16,6 @@ import com.nihongo.api.modules.social.video.ShortVideoRepository.VideoCommentMet
 import com.nihongo.api.modules.social.video.ShortVideoRepository.VideoMeta;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -41,12 +41,9 @@ public class ShortVideoService {
     private final StorageService storageService;
     private final StringRedisTemplate redisTemplate;
     private final ObjectMapper objectMapper;
-
-    @Autowired(required = false)
-    private SocialNotificationService notificationService;
-
-    @Autowired(required = false)
-    private SocialRateLimiter rateLimiter;
+    private final SocialNotificationService notificationService;
+    private final SocialRateLimiter rateLimiter;
+    private final SocialCacheService cacheService;
 
     @Value("${social.video.bucket:social-videos}")
     private String videoBucket = "social-videos";
@@ -60,7 +57,17 @@ public class ShortVideoService {
             Long cursor,
             Integer limit
     ) {
-        return repository.findVideos(viewerId, jlptTag, category, authorId, cursor, SocialSecurityLimits.clampPageLimit(limit));
+        int safeLimit = SocialSecurityLimits.clampPageLimit(limit);
+        if (cacheService != null && cursor == null && authorId == null) {
+            String key = cacheService.videosKey(viewerId, jlptTag, category, safeLimit);
+            return cacheService.getOrLoad(
+                    key,
+                    SocialCacheService.TTL_VIDEOS_SEC,
+                    new TypeReference<>() {},
+                    () -> repository.findVideos(viewerId, jlptTag, category, null, null, safeLimit)
+            );
+        }
+        return repository.findVideos(viewerId, jlptTag, category, authorId, cursor, safeLimit);
     }
 
     @Transactional
@@ -135,6 +142,7 @@ public class ShortVideoService {
         Long id = repository.insertVideo(
                 authorId, title, description, videoUrl, thumbnailUrl, safeDuration, jlptTag, category, subtitles
         );
+        if (cacheService != null) cacheService.evictUserVideos(authorId);
         return repository.findVideoDetail(id, authorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Short video", id));
     }
@@ -146,6 +154,7 @@ public class ShortVideoService {
             throw new AccessDeniedException("Bạn không có quyền xóa video này");
         }
         repository.softDeleteVideo(videoId);
+        if (cacheService != null) cacheService.evictUserVideos(userId);
     }
 
     @Transactional
@@ -174,6 +183,7 @@ public class ShortVideoService {
     public VideoLikeResultDto toggleLike(Long videoId, Long userId) {
         VideoMeta meta = requireVisibleActiveVideo(videoId, userId);
         VideoLikeResultDto result = repository.toggleLike(videoId, userId);
+        if (cacheService != null) cacheService.evictUserVideos(userId);
         if (result.liked() && notificationService != null) {
             notificationService.notifySafely(meta.authorId(), userId, "VIDEO_LIKE", "VIDEO", videoId, null);
         }

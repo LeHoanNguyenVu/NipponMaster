@@ -25,7 +25,7 @@ class SocialFriendServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SocialFriendService(repository, presenceService);
+        service = new SocialFriendService(repository, presenceService, null, null, null, null);
     }
 
     @Test

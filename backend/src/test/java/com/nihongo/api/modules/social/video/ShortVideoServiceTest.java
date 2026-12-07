@@ -37,7 +37,7 @@ class ShortVideoServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new ShortVideoService(repository, storageService, redisTemplate, new ObjectMapper());
+        service = new ShortVideoService(repository, storageService, redisTemplate, new ObjectMapper(), null, null, null);
     }
 
     @Test

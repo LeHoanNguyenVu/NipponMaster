@@ -1,19 +1,19 @@
 package com.nihongo.api.modules.social.story;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.social.common.SocialCacheService;
 import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.post.SocialPostDtos.AuthorDto;
 import com.nihongo.api.modules.social.story.SocialStoryRepository.StoryMeta;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.net.URI;
 import java.time.OffsetDateTime;
 import java.util.*;
 
@@ -25,9 +25,8 @@ public class SocialStoryService {
     private static final Set<String> VALID_THEMES = Set.of("WASHI_CRIMSON", "MATCHA_ZEN", "INDIGO_NIGHT", "SAKURA_DAWN");
 
     private final SocialStoryRepository repository;
-
-    @Autowired(required = false)
-    private SocialRateLimiter rateLimiter;
+    private final SocialRateLimiter rateLimiter;
+    private final SocialCacheService cacheService;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -59,6 +58,14 @@ public class SocialStoryService {
 
     @Transactional(readOnly = true)
     public List<StoryDto> listActiveStories(Long viewerId) {
+        if (cacheService != null) {
+            return cacheService.getOrLoad(
+                    cacheService.storiesKey(viewerId),
+                    SocialCacheService.TTL_STORIES_SEC,
+                    new TypeReference<>() {},
+                    () -> repository.findActiveStories(viewerId)
+            );
+        }
         return repository.findActiveStories(viewerId);
     }
 
@@ -97,6 +104,7 @@ public class SocialStoryService {
 
         Map<String, Object> safeMeta = sanitizeStoryMetadata(req.metadata());
         Long id = repository.insertStory(authorId, type, caption, imageUrl, bgTheme, safeMeta);
+        if (cacheService != null) cacheService.evictUserStories(authorId);
         return repository.findStoryById(id, authorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tin 24h", id));
     }
@@ -112,6 +120,7 @@ public class SocialStoryService {
             throw new AccessDeniedException("Bạn không có quyền xem tin 24h này");
         }
         int viewCount = repository.markViewed(storyId, viewerId);
+        if (cacheService != null) cacheService.evictUserStories(viewerId);
         return Map.of("storyId", storyId, "viewCount", viewCount, "viewedByMe", true);
     }
 
@@ -123,6 +132,7 @@ public class SocialStoryService {
             throw new AccessDeniedException("Bạn không có quyền xóa tin 24h này");
         }
         repository.deleteStory(storyId);
+        if (cacheService != null) cacheService.evictUserStories(userId);
     }
 
     private Map<String, Object> sanitizeStoryMetadata(Map<String, Object> raw) {

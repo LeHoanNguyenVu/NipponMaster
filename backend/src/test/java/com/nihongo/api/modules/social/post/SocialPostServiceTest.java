@@ -30,7 +30,7 @@ class SocialPostServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SocialPostService(repository, new JapaneseTokenizer());
+        service = new SocialPostService(repository, new JapaneseTokenizer(), null, null, null);
     }
 
     @Test

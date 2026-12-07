@@ -24,7 +24,7 @@ class SocialMediaServiceTest {
 
     @Test
     void uploadImage_validPng_uploadsWithUuidPath() throws Exception {
-        SocialMediaService service = new SocialMediaService(storageService);
+        SocialMediaService service = new SocialMediaService(storageService, null);
         byte[] png = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1};
         MockMultipartFile file = new MockMultipartFile("file", "../../evil.png", "image/png", png);
 
@@ -42,7 +42,7 @@ class SocialMediaServiceTest {
 
     @Test
     void uploadImage_spoofedSvgNamedAsPng_rejectedBeforeStorage() throws Exception {
-        SocialMediaService service = new SocialMediaService(storageService);
+        SocialMediaService service = new SocialMediaService(storageService, null);
         byte[] svg = "<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'></svg>".getBytes(StandardCharsets.UTF_8);
         MockMultipartFile file = new MockMultipartFile("file", "avatar.png", "image/png", svg);
 

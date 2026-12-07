@@ -6,7 +6,6 @@ import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits.DetectedMedia;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -22,9 +21,7 @@ import java.io.IOException;
 public class SocialMediaService {
 
     private final StorageService storageService;
-
-    @Autowired(required = false)
-    private SocialRateLimiter rateLimiter;
+    private final SocialRateLimiter rateLimiter;
 
     @Value("${social.media.bucket:social-media}")
     private String mediaBucket = "social-media";

@@ -31,7 +31,7 @@ class SocialChatServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SocialChatService(repository, presenceService, storageService);
+        service = new SocialChatService(repository, presenceService, storageService, null, null, null);
     }
 
     @Test

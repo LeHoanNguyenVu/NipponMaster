@@ -2,19 +2,19 @@ package com.nihongo.api.modules.social.friend;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.social.common.SocialCacheService;
+import com.nihongo.api.modules.social.common.SocialEventBroadcaster;
 import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.friend.SocialFriendDtos.*;
 import com.nihongo.api.modules.social.friend.SocialFriendRepository.FriendshipRow;
 import com.nihongo.api.modules.social.notification.SocialNotificationService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.net.URI;
 import java.util.*;
 
 @Service
@@ -25,12 +25,10 @@ public class SocialFriendService {
 
     private final SocialFriendRepository repository;
     private final PresenceService presenceService;
-
-    @Autowired(required = false)
-    private SocialNotificationService notificationService;
-
-    @Autowired(required = false)
-    private SocialRateLimiter rateLimiter;
+    private final SocialNotificationService notificationService;
+    private final SocialRateLimiter rateLimiter;
+    private final SocialCacheService cacheService;
+    private final SocialEventBroadcaster eventBroadcaster;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -120,6 +118,9 @@ public class SocialFriendService {
         if (notificationService != null) {
             notificationService.notifySafely(targetUserId, requesterId, "FRIEND_REQUEST", "USER", requesterId, null);
         }
+        if (eventBroadcaster != null) {
+            eventBroadcaster.sendToUser(targetUserId, "FRIEND_UPDATE", Map.of("type", "REQUEST", "fromUserId", requesterId));
+        }
     }
 
     @Transactional
@@ -130,8 +131,17 @@ public class SocialFriendService {
             throw new AccessDeniedException("Bạn không có quyền chấp nhận lời mời kết bạn này");
         }
         repository.updateFriendship(rel.id(), rel.requesterId(), rel.addresseeId(), "ACCEPTED");
+        if (cacheService != null) {
+            cacheService.evictUserConversations(currentUserId);
+            cacheService.evictUserConversations(requesterId);
+            cacheService.evictUserFeed(currentUserId);
+            cacheService.evictUserFeed(requesterId);
+        }
         if (notificationService != null) {
             notificationService.notifySafely(requesterId, currentUserId, "FRIEND_ACCEPTED", "USER", currentUserId, null);
+        }
+        if (eventBroadcaster != null) {
+            eventBroadcaster.sendToUser(requesterId, "FRIEND_UPDATE", Map.of("type", "ACCEPTED", "byUserId", currentUserId));
         }
     }
 
@@ -147,6 +157,12 @@ public class SocialFriendService {
             throw new AccessDeniedException("Bạn không có quyền thay đổi trạng thái chặn này");
         }
         repository.deleteFriendshipBetween(currentUserId, otherUserId);
+        if (cacheService != null) {
+            cacheService.evictUserConversations(currentUserId);
+            cacheService.evictUserConversations(otherUserId);
+            cacheService.evictUserFeed(currentUserId);
+            cacheService.evictUserFeed(otherUserId);
+        }
     }
 
     @Transactional
@@ -167,6 +183,16 @@ public class SocialFriendService {
             repository.updateFriendship(rel.id(), currentUserId, targetUserId, "BLOCKED");
         } else {
             repository.insertFriendship(currentUserId, targetUserId, "BLOCKED");
+        }
+        if (cacheService != null) {
+            cacheService.evictUserConversations(currentUserId);
+            cacheService.evictUserConversations(targetUserId);
+            cacheService.evictUserFeed(currentUserId);
+            cacheService.evictUserFeed(targetUserId);
+            cacheService.evictUserVideos(currentUserId);
+            cacheService.evictUserVideos(targetUserId);
+            cacheService.evictUserStories(currentUserId);
+            cacheService.evictUserStories(targetUserId);
         }
     }
 

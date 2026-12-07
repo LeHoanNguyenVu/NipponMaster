@@ -1,15 +1,17 @@
 package com.nihongo.api.modules.social.chat;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.storage.StorageService;
 import com.nihongo.api.modules.social.chat.SocialChatDtos.*;
 import com.nihongo.api.modules.social.common.CursorPageDto;
+import com.nihongo.api.modules.social.common.SocialCacheService;
+import com.nihongo.api.modules.social.common.SocialEventBroadcaster;
 import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits.DetectedMedia;
 import com.nihongo.api.modules.social.friend.PresenceService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -17,7 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.net.URI;
 import java.util.*;
 
 @Service
@@ -32,9 +33,9 @@ public class SocialChatService {
     private final SocialChatRepository repository;
     private final PresenceService presenceService;
     private final StorageService storageService;
-
-    @Autowired(required = false)
-    private SocialRateLimiter rateLimiter;
+    private final SocialRateLimiter rateLimiter;
+    private final SocialCacheService cacheService;
+    private final SocialEventBroadcaster eventBroadcaster;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -49,7 +50,14 @@ public class SocialChatService {
 
     @Transactional(readOnly = true)
     public List<ChatConversationDto> listConversations(Long userId) {
-        List<ChatConversationDto> list = repository.findConversations(userId);
+        List<ChatConversationDto> list = (cacheService != null)
+                ? cacheService.getOrLoad(
+                        cacheService.conversationsKey(userId),
+                        SocialCacheService.TTL_CHAT_LIST_SEC,
+                        new TypeReference<>() {},
+                        () -> repository.findConversations(userId)
+                )
+                : repository.findConversations(userId);
         if (list.isEmpty()) return list;
         Set<Long> onlineIds = presenceService.getOnlineUserIds(list.stream().map(ChatConversationDto::getFriendId).toList());
         for (ChatConversationDto conv : list) {
@@ -82,20 +90,41 @@ public class SocialChatService {
             );
         }
         NormalizedMessage msg = validateMessagePayload(rawContent, rawMediaType, rawMediaUrl);
-        return repository.insertMessage(senderId, friendId, msg.content(), msg.mediaType(), msg.mediaUrl());
+        ChatMessageDto sent = repository.insertMessage(senderId, friendId, msg.content(), msg.mediaType(), msg.mediaUrl());
+        if (cacheService != null) {
+            cacheService.evictUserConversations(senderId);
+            cacheService.evictUserConversations(friendId);
+        }
+        if (eventBroadcaster != null) {
+            eventBroadcaster.sendToUser(friendId, "CHAT_DM", Map.of(
+                    "friendId", senderId,
+                    "messageId", sent.getId()
+            ));
+        }
+        return sent;
     }
 
     @Transactional
     public void markRead(Long readerId, Long friendId) {
         requireAcceptedFriend(readerId, friendId);
         repository.markRead(readerId, friendId);
+        if (cacheService != null) {
+            cacheService.evictUserConversations(readerId);
+        }
     }
 
     // --- Multi-User Group Chat Rooms ---
 
     @Transactional(readOnly = true)
     public List<ChatRoomDto> listRooms(Long userId) {
-        List<ChatRoomDto> rooms = repository.findRoomsForUser(userId);
+        List<ChatRoomDto> rooms = (cacheService != null)
+                ? cacheService.getOrLoad(
+                        cacheService.roomsKey(userId),
+                        SocialCacheService.TTL_CHAT_LIST_SEC,
+                        new TypeReference<>() {},
+                        () -> repository.findRoomsForUser(userId)
+                )
+                : repository.findRoomsForUser(userId);
         if (rooms.isEmpty()) return rooms;
         Set<Long> allMemberIds = new HashSet<>();
         for (ChatRoomDto r : rooms) {
@@ -148,6 +177,14 @@ public class SocialChatService {
         }
 
         Long roomId = repository.insertRoom(name, creatorId, new ArrayList<>(distinctFriends));
+        List<Long> allMembers = new ArrayList<>(distinctFriends);
+        allMembers.add(creatorId);
+        if (cacheService != null) {
+            cacheService.evictRoomsForUsers(allMembers);
+        }
+        if (eventBroadcaster != null) {
+            eventBroadcaster.sendToUsers(distinctFriends, "CHAT_ROOM", Map.of("roomId", roomId, "created", true));
+        }
         return listRooms(creatorId).stream()
                 .filter(r -> r.getId().equals(roomId))
                 .findFirst()
@@ -167,6 +204,13 @@ public class SocialChatService {
             throw new BusinessException("Nhóm chat đã đạt tối đa " + MAX_ROOM_MEMBERS + " thành viên");
         }
         repository.addRoomMember(roomId, targetUserId);
+        List<Long> memberIds = repository.findRoomMemberIds(roomId);
+        if (cacheService != null) {
+            cacheService.evictRoomsForUsers(memberIds);
+        }
+        if (eventBroadcaster != null) {
+            eventBroadcaster.sendToUser(targetUserId, "CHAT_ROOM", Map.of("roomId", roomId, "added", true));
+        }
         return listRooms(actorId).stream()
                 .filter(r -> r.getId().equals(roomId))
                 .findFirst()
@@ -176,7 +220,11 @@ public class SocialChatService {
     @Transactional
     public void leaveRoom(Long roomId, Long userId) {
         requireRoomMember(roomId, userId);
+        List<Long> memberIds = repository.findRoomMemberIds(roomId);
         repository.removeRoomMember(roomId, userId);
+        if (cacheService != null) {
+            cacheService.evictRoomsForUsers(memberIds);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -203,13 +251,29 @@ public class SocialChatService {
             );
         }
         NormalizedMessage msg = validateMessagePayload(rawContent, rawMediaType, rawMediaUrl);
-        return repository.insertRoomMessage(roomId, senderId, msg.content(), msg.mediaType(), msg.mediaUrl());
+        ChatMessageDto sent = repository.insertRoomMessage(roomId, senderId, msg.content(), msg.mediaType(), msg.mediaUrl());
+        List<Long> memberIds = repository.findRoomMemberIds(roomId);
+        if (cacheService != null) {
+            cacheService.evictRoomsForUsers(memberIds);
+        }
+        if (eventBroadcaster != null) {
+            List<Long> recipients = memberIds.stream().filter(id -> !id.equals(senderId)).toList();
+            eventBroadcaster.sendToUsers(recipients, "CHAT_ROOM", Map.of(
+                    "roomId", roomId,
+                    "senderId", senderId,
+                    "messageId", sent.getId()
+            ));
+        }
+        return sent;
     }
 
     @Transactional
     public void markRoomRead(Long roomId, Long userId) {
         requireRoomMember(roomId, userId);
         repository.markRoomRead(roomId, userId);
+        if (cacheService != null) {
+            cacheService.evictUserRooms(userId);
+        }
     }
 
     // --- Shared Media Upload (1-1 & Group Chat) ---

@@ -15,12 +15,11 @@ import {
 } from 'lucide-react';
 import type { ScreenType } from '../../App';
 import type { ReadingArticleCard } from '../../api/readingApi';
+import { socialApi, type ChatRoom, type FriendUser, type SocialAuthor } from '../../api/socialApi';
 import {
-  socialApi,
-  type ChatRoom,
-  type FriendUser,
-  type SocialAuthor,
-} from '../../api/socialApi';
+  isSocialRealtimeConnected,
+  subscribeSocialEvents,
+} from '../../utils/socialRealtime';
 import type { FlashcardItem } from '../../data/flashcardMnemonics';
 import type { StreakState } from '../../utils/streakManager';
 import { useSocialStore } from '../../store/useSocialStore';
@@ -249,13 +248,31 @@ export default function SocialDashboard({
     }
   }, [openChatTarget]);
 
+  // Dùng SSE Push cho tin nhắn mới & lời mời kết bạn (giảm >90% polling DB ở 1,000 CCU);
+  // Chỉ giữ polling dự phòng 60s khi SSE sống (hoặc 12s khi SSE tạm ngắt).
   useEffect(() => {
     pollConversations();
+
+    const unsubscribe = subscribeSocialEvents((evt) => {
+      if (evt.type === 'CHAT_DM' || evt.type === 'CHAT_ROOM') {
+        pollConversations();
+      } else if (evt.type === 'FRIEND_UPDATE') {
+        refreshFriends();
+      }
+    });
+
     const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !isSocialRealtimeConnected()) {
+        pollConversations();
+      }
+    }, 12_000);
+
+    const safetySyncTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         pollConversations();
       }
-    }, 4000);
+    }, 60_000);
+
     const onActive = () => {
       if (document.visibilityState === 'visible') {
         pollConversations();
@@ -265,12 +282,14 @@ export default function SocialDashboard({
     window.addEventListener('focus', onActive);
     window.addEventListener('online', onActive);
     return () => {
+      unsubscribe();
       window.clearInterval(timer);
+      window.clearInterval(safetySyncTimer);
       document.removeEventListener('visibilitychange', onActive);
       window.removeEventListener('focus', onActive);
       window.removeEventListener('online', onActive);
     };
-  }, [pollConversations]);
+  }, [pollConversations, refreshFriends]);
 
   const refreshFriends = useCallback(async () => {
     try {

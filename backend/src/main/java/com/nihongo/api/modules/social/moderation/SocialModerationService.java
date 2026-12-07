@@ -7,7 +7,6 @@ import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.moderation.SocialModerationDtos.*;
 import com.nihongo.api.modules.social.moderation.SocialModerationRepository.ReportMeta;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,9 +24,7 @@ public class SocialModerationService {
     private static final Set<String> VALID_STATUSES = Set.of("PENDING", "RESOLVED_HIDDEN", "DISMISSED", "ALL");
 
     private final SocialModerationRepository repository;
-
-    @Autowired(required = false)
-    private SocialRateLimiter rateLimiter;
+    private final SocialRateLimiter rateLimiter;
 
     @Transactional
     public Long submitReport(Long reporterId, CreateReportRequest req) {

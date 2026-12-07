@@ -1,10 +1,12 @@
 package com.nihongo.api.modules.social.post;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
 import com.nihongo.api.modules.reading.article.dto.ReadingArticleDtos.TokenDto;
 import com.nihongo.api.modules.reading.article.service.JapaneseTokenizer;
 import com.nihongo.api.modules.social.common.CursorPageDto;
+import com.nihongo.api.modules.social.common.SocialCacheService;
 import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.common.SocialSecurityLimits;
 import com.nihongo.api.modules.social.notification.SocialNotificationService;
@@ -13,13 +15,11 @@ import com.nihongo.api.modules.social.post.SocialPostRepository.CommentMeta;
 import com.nihongo.api.modules.social.post.SocialPostRepository.PollMeta;
 import com.nihongo.api.modules.social.post.SocialPostRepository.PostMeta;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.net.URI;
 import java.util.*;
 
 @Service
@@ -34,12 +34,9 @@ public class SocialPostService {
 
     private final SocialPostRepository repository;
     private final JapaneseTokenizer japaneseTokenizer;
-
-    @Autowired(required = false)
-    private SocialNotificationService notificationService;
-
-    @Autowired(required = false)
-    private SocialRateLimiter rateLimiter;
+    private final SocialNotificationService notificationService;
+    private final SocialRateLimiter rateLimiter;
+    private final SocialCacheService cacheService;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -57,6 +54,20 @@ public class SocialPostService {
             Integer limit
     ) {
         int safeLimit = SocialSecurityLimits.clampPageLimit(limit);
+        boolean cacheable = cacheService != null
+                && !viewerIsAdmin
+                && cursor == null
+                && authorId == null
+                && (query == null || query.isBlank());
+        if (cacheable) {
+            String key = cacheService.feedKey(viewerId, tab, jlptTag, topicTag, safeLimit);
+            return cacheService.getOrLoad(
+                    key,
+                    SocialCacheService.TTL_FEED_SEC,
+                    new TypeReference<>() {},
+                    () -> repository.findFeedPosts(viewerId, false, tab, jlptTag, topicTag, null, null, null, safeLimit)
+            );
+        }
         return repository.findFeedPosts(viewerId, viewerIsAdmin, tab, jlptTag, topicTag, query, authorId, cursor, safeLimit);
     }
 
@@ -88,6 +99,7 @@ public class SocialPostService {
         Map<String, Object> metadata = normalizePostMetadata(postType, req.getMetadata());
 
         Long id = repository.insertPost(authorId, postType, content, jlptTag, topicTag, visibility, media, metadata);
+        if (cacheService != null) cacheService.evictUserFeed(authorId);
         return repository.findPostDetail(id, authorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bài viết", id));
     }
@@ -112,6 +124,7 @@ public class SocialPostService {
             throw new BusinessException("Mini-quiz chỉ được chọn đáp án 1 lần");
         }
         repository.upsertPollVote(postId, userId, optionIdx);
+        if (cacheService != null) cacheService.evictUserFeed(userId);
         return repository.buildPollSummary(postId, meta, userId, postMeta.authorId().equals(userId));
     }
 
@@ -127,6 +140,7 @@ public class SocialPostService {
         String visibility = normalizeEnum(req.getVisibility(), VALID_VISIBILITY, meta.visibility(), "Quyền hiển thị");
 
         repository.updatePost(postId, content, jlptTag, topicTag, visibility);
+        if (cacheService != null) cacheService.evictUserFeed(userId);
         return repository.findPostDetail(postId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bài viết", postId));
     }
@@ -138,6 +152,10 @@ public class SocialPostService {
             throw new AccessDeniedException("Bạn không có quyền xóa bài viết này");
         }
         repository.softDeletePost(postId);
+        if (cacheService != null) {
+            cacheService.evictUserFeed(userId);
+            cacheService.evictUserFeed(meta.authorId());
+        }
     }
 
     @Transactional
@@ -151,6 +169,7 @@ public class SocialPostService {
             }
         }
         ReactionResultDto result = repository.setReaction(postId, userId, normalized);
+        if (cacheService != null) cacheService.evictUserFeed(userId);
         if (result.getMyReaction() != null && notificationService != null) {
             notificationService.notifySafely(
                     postMeta.authorId(),
@@ -168,6 +187,7 @@ public class SocialPostService {
     public SaveResultDto toggleSavePost(Long postId, Long userId, boolean isAdmin) {
         requireVisibleActivePost(postId, userId, isAdmin);
         boolean saved = repository.toggleSavePost(postId, userId);
+        if (cacheService != null) cacheService.evictUserFeed(userId);
         return new SaveResultDto(postId, saved);
     }
 
@@ -203,6 +223,7 @@ public class SocialPostService {
             parentAuthorId = parent.authorId();
         }
         CommentDto created = repository.insertComment(postId, postMeta.authorId(), authorId, normalizedParentId, content, isAdmin);
+        if (cacheService != null) cacheService.evictUserFeed(authorId);
         if (notificationService != null) {
             if (parentAuthorId != null) {
                 notificationService.notifySafely(parentAuthorId, authorId, "COMMENT_REPLY", "POST", postId, content);
@@ -394,14 +415,6 @@ public class SocialPostService {
                     .build());
         }
         return clean;
-    }
-
-    private static String extractHost(String baseUrl) {
-        try {
-            return baseUrl == null || baseUrl.isBlank() ? null : URI.create(baseUrl.trim()).getHost();
-        } catch (Exception e) {
-            return null;
-        }
     }
 
     static boolean containsKanji(String text) {

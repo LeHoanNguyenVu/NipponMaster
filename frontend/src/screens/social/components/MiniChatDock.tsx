@@ -23,6 +23,10 @@ import {
   type FriendUser,
 } from '../../../api/socialApi';
 import { useAuthStore } from '../../../store/useAuthStore';
+import {
+  isSocialRealtimeConnected,
+  subscribeSocialEvents,
+} from '../../../utils/socialRealtime';
 import ImageLightboxModal from './ImageLightboxModal';
 
 export type ChatTarget =
@@ -431,7 +435,7 @@ function MiniChatWindow({
     }
   }, []);
 
-  // shortcut: polling 4s when chat window is open; upgrade to STOMP WebSocket above 500 concurrent users
+  // Nhận tin nhắn mới tức thì qua SSE push; chỉ poll dự phòng 10s nếu SSE tạm ngắt
   useEffect(() => {
     setLoading(true);
     hasLoadedHistoryRef.current = false;
@@ -439,11 +443,33 @@ function MiniChatWindow({
     stickToBottomRef.current = true;
     fetchLatest(true);
 
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && !minimizedRef.current && navigator.onLine) {
+    const unsubscribe = subscribeSocialEvents((evt) => {
+      const t = targetRef.current;
+      if (
+        evt.type === 'CHAT_DM' &&
+        t.kind === 'DM' &&
+        Number(evt.data?.friendId) === t.friend.id
+      ) {
+        fetchLatest(false);
+      } else if (
+        evt.type === 'CHAT_ROOM' &&
+        t.kind === 'ROOM' &&
+        Number(evt.data?.roomId) === t.room.id
+      ) {
         fetchLatest(false);
       }
-    }, 4000);
+    });
+
+    const fallbackTimer = window.setInterval(() => {
+      if (
+        document.visibilityState === 'visible' &&
+        !minimizedRef.current &&
+        navigator.onLine &&
+        !isSocialRealtimeConnected()
+      ) {
+        fetchLatest(false);
+      }
+    }, 10_000);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible' && !minimizedRef.current && navigator.onLine) {
@@ -455,7 +481,8 @@ function MiniChatWindow({
     window.addEventListener('focus', onFocusOrVisible);
 
     return () => {
-      window.clearInterval(timer);
+      unsubscribe();
+      window.clearInterval(fallbackTimer);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
       window.removeEventListener('focus', onFocusOrVisible);
     };

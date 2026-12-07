@@ -26,7 +26,7 @@ class SocialStoryServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SocialStoryService(repository);
+        service = new SocialStoryService(repository, null, null);
     }
 
     @Test

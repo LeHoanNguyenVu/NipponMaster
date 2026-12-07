@@ -31,7 +31,7 @@ class SocialPollServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SocialPostService(repository, tokenizer);
+        service = new SocialPostService(repository, tokenizer, null, null, null);
     }
 
     @Test

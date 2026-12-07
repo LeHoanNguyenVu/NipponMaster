@@ -11,6 +11,7 @@ import { useAuthStore, resolveUserAvatar } from '../store/useAuthStore';
 import { useThemeStore, THEME_CATALOG } from '../store/useThemeStore';
 import { useNotificationStore, type NotificationItem } from '../store/useNotificationStore';
 import { useSettingsStore } from '../store/useSettingsStore';
+import { isSocialRealtimeConnected, subscribeSocialEvents } from '../utils/socialRealtime';
 import type { ScreenType } from '../App';
 
 interface TopBarProps {
@@ -95,16 +96,30 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Đồng bộ thông báo tương tác thật từ backend mỗi 30s khi tab đang hiển thị
+  // Nhận thông báo tức thì qua SSE push; chỉ poll dự phòng 120s (hoặc 30s nếu SSE tạm ngắt)
   useEffect(() => {
     if (!user?.id) return;
     syncRemoteNotifications();
+    const unsubscribe = subscribeSocialEvents((evt) => {
+      if (evt.type === 'NOTIFICATION') {
+        syncRemoteNotifications();
+      }
+    });
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isSocialRealtimeConnected()) {
         syncRemoteNotifications();
       }
     }, 30_000);
-    return () => window.clearInterval(timer);
+    const safetyTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncRemoteNotifications();
+      }
+    }, 120_000);
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+      window.clearInterval(safetyTimer);
+    };
   }, [user?.id, syncRemoteNotifications]);
 
   const handleNotificationClick = (item: NotificationItem) => {

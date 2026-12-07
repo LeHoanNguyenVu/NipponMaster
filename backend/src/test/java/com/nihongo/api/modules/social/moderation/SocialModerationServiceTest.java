@@ -26,7 +26,7 @@ class SocialModerationServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SocialModerationService(repository);
+        service = new SocialModerationService(repository, null);
     }
 
     @Test

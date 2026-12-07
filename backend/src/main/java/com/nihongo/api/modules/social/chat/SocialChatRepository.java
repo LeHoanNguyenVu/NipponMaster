@@ -180,6 +180,14 @@ public class SocialChatRepository {
         return cnt != null ? cnt : 0;
     }
 
+    public List<Long> findRoomMemberIds(Long roomId) {
+        return jdbc.queryForList(
+                "SELECT user_id FROM social_chat_room_members WHERE room_id = ?",
+                Long.class,
+                roomId
+        );
+    }
+
     public Long insertRoom(String name, Long creatorId, List<Long> memberIds) {
         Long roomId = jdbc.queryForObject("""
                 INSERT INTO social_chat_rooms (name, creator_id)
