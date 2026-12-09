@@ -178,6 +178,9 @@ export const senseiApi = {
       if (!finished && buffer.trim()) {
         dispatchEvent(buffer);
       }
+      if (!finished && !handlers.signal?.aborted) {
+        throw new Error('Kết nối tới Sensei AI bị gián đoạn trước khi hoàn tất. Vui lòng thử lại.');
+      }
     } finally {
       reader.cancel().catch(() => { });
     }

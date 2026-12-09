@@ -18,6 +18,8 @@ import { Card } from '../components/ui/Card';
 import axiosClient from '../api/axiosClient';
 import { motion, AnimatePresence } from 'motion/react';
 import { useTranslation } from 'react-i18next';
+import { useAuthStore } from '../store/useAuthStore';
+import { getUserScope } from '../utils/userScope';
 
 interface WordAnalysis {
   word: string;
@@ -82,6 +84,8 @@ const PREFILL_STORAGE_KEY = 'nippon_translation_prefill';
 
 export default function Translation() {
   const { t, i18n } = useTranslation(['translation', 'common']);
+  const { user } = useAuthStore();
+  const scopedHistoryKey = `${getUserScope()}${HISTORY_STORAGE_KEY}`;
   const getLangName = (lang: string) => t(`translation:languages.${lang}`, LANG_NAMES[lang] || lang);
 
   const [inputText, setInputText] = useState('');
@@ -98,17 +102,19 @@ export default function Translation() {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Load history from localStorage on mount + đọc prefill từ Reading Selection Toolbar (chỉ chạy 1 lần)
+  // Cô lập lịch sử dịch theo từng tài khoản để không lộ dữ liệu giữa các user trên cùng trình duyệt
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
-      if (raw) {
-        setHistory(JSON.parse(raw));
-      }
+      const raw = localStorage.getItem(scopedHistoryKey);
+      setHistory(raw ? JSON.parse(raw) : []);
     } catch (e) {
       console.warn('Could not load translation history', e);
+      setHistory([]);
     }
+  }, [scopedHistoryKey, user?.id]);
 
+  // Đọc prefill từ Reading Selection Toolbar (chỉ chạy 1 lần khi mount)
+  useEffect(() => {
     let prefill: string | null = null;
     try {
       prefill = sessionStorage.getItem(PREFILL_STORAGE_KEY);
@@ -147,7 +153,7 @@ export default function Translation() {
           },
           ...filtered
         ].slice(0, 10); // Giữ tối đa 10 lịch sử gần nhất
-        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(updated));
+        localStorage.setItem(scopedHistoryKey, JSON.stringify(updated));
         return updated;
       });
     } catch (e) {
@@ -157,7 +163,7 @@ export default function Translation() {
 
   const clearHistory = () => {
     setHistory([]);
-    localStorage.removeItem(HISTORY_STORAGE_KEY);
+    localStorage.removeItem(scopedHistoryKey);
   };
 
   // Close custom dropdowns on outside click

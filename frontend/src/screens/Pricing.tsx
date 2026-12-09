@@ -22,6 +22,13 @@ function formatPrice(price: number): string {
   return price.toLocaleString('vi-VN');
 }
 
+function normalizeFeatures(features?: string[]): string[] {
+  if (!Array.isArray(features)) return [];
+  return features.flatMap((f) =>
+    String(f).replace(/\\n/g, '\n').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  );
+}
+
 export default function Pricing() {
   const { t, i18n } = useTranslation(['pricing', 'common']);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -29,6 +36,7 @@ export default function Pricing() {
   const [mySubscriptions, setMySubscriptions] = useState<UserSubscription[]>([]);
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState<number | null>(null);
+  const [confirmPlan, setConfirmPlan] = useState<SubscriptionPlan | null>(null);
   const [successPlanId, setSuccessPlanId] = useState<number | null>(null);
   const { user, fetchMe } = useAuthStore();
 
@@ -250,7 +258,7 @@ export default function Pricing() {
               </div>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 20 }}>
-                {bundlePlan.features.map((feat, i) => (
+                {normalizeFeatures(bundlePlan.features).map((feat, i) => (
                   <div
                     key={i}
                     style={{
@@ -292,7 +300,7 @@ export default function Pricing() {
                 </div>
               ) : (
                 <button
-                  onClick={() => handlePurchase(bundlePlan.id)}
+                  onClick={() => setConfirmPlan(bundlePlan)}
                   disabled={purchasing === bundlePlan.id}
                   style={{
                     padding: '14px 36px', borderRadius: 14,
@@ -387,19 +395,24 @@ export default function Pricing() {
                 <p className="text-xs text-on-surface-variant mb-4 leading-relaxed">{plan.description}</p>
 
                 {/* Features */}
-                <ul className="space-y-2 mb-5 flex-1">
-                  {plan.features.slice(0, 4).map((feat, i) => (
-                    <li key={i} className="flex items-start gap-2 text-xs text-on-surface">
-                      <Check size={14} className="text-secondary flex-shrink-0 mt-0.5" />
-                      {feat}
-                    </li>
-                  ))}
-                  {plan.features.length > 4 && (
-                    <li className="text-xs text-on-surface-variant pl-5">
-                      {t('pricing:single.moreFeatures', { count: plan.features.length - 4, defaultValue: `+${plan.features.length - 4} tính năng khác` })}
-                    </li>
-                  )}
-                </ul>
+                {(() => {
+                  const feats = normalizeFeatures(plan.features);
+                  return (
+                    <ul className="space-y-2 mb-5 flex-1">
+                      {feats.slice(0, 4).map((feat, i) => (
+                        <li key={i} className="flex items-start gap-2 text-xs text-on-surface">
+                          <Check size={14} className="text-secondary flex-shrink-0 mt-0.5" />
+                          {feat}
+                        </li>
+                      ))}
+                      {feats.length > 4 && (
+                        <li className="text-xs text-on-surface-variant pl-5">
+                          {t('pricing:single.moreFeatures', { count: feats.length - 4, defaultValue: `+${feats.length - 4} tính năng khác` })}
+                        </li>
+                      )}
+                    </ul>
+                  );
+                })()}
 
                 {/* Price */}
                 <div className="mb-4">
@@ -416,7 +429,7 @@ export default function Pricing() {
                   </div>
                 ) : (
                   <Button
-                    onClick={() => handlePurchase(plan.id)}
+                    onClick={() => setConfirmPlan(plan)}
                     disabled={isPurchasing}
                     isLoading={isPurchasing}
                     variant="primary"
@@ -447,6 +460,71 @@ export default function Pricing() {
           </div>
         ))}
       </div>
+
+      {/* Checkout Confirmation Modal */}
+      {confirmPlan && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => purchasing === null && setConfirmPlan(null)}
+        >
+          <div
+            className="bg-surface-container-lowest border border-outline-variant/60 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <Crown size={22} />
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-on-surface">
+                  {i18n.language === 'en' ? 'Confirm Subscription' : 'Xác nhận đăng ký gói học'}
+                </h3>
+                <p className="text-xs text-on-surface-variant">{confirmPlan.name}</p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/40 space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-on-surface-variant">{i18n.language === 'en' ? 'Plan' : 'Gói học'}:</span>
+                <span className="font-bold text-on-surface">{confirmPlan.name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-on-surface-variant">{i18n.language === 'en' ? 'Duration' : 'Thời hạn'}:</span>
+                <span className="font-semibold text-on-surface">{confirmPlan.durationDays} {i18n.language === 'en' ? 'days' : 'ngày'}</span>
+              </div>
+              <div className="flex justify-between pt-2 border-t border-outline-variant/40">
+                <span className="font-semibold text-on-surface">{i18n.language === 'en' ? 'Total' : 'Tổng thanh toán'}:</span>
+                <span className="text-lg font-black text-primary">{formatPrice(confirmPlan.price)} ₫</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={purchasing !== null}
+                onClick={() => setConfirmPlan(null)}
+                className="px-4 py-2.5 rounded-xl border border-outline-variant/60 text-sm font-semibold text-on-surface-variant hover:bg-surface-container cursor-pointer disabled:opacity-50"
+              >
+                {i18n.language === 'en' ? 'Cancel' : 'Hủy'}
+              </button>
+              <button
+                type="button"
+                disabled={purchasing !== null}
+                onClick={async () => {
+                  const targetId = confirmPlan.id;
+                  await handlePurchase(targetId);
+                  setConfirmPlan(null);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-primary text-on-primary text-sm font-bold hover:opacity-95 cursor-pointer disabled:opacity-50"
+              >
+                {purchasing === confirmPlan.id
+                  ? (i18n.language === 'en' ? 'Processing...' : 'Đang xử lý...')
+                  : (i18n.language === 'en' ? 'Confirm Payment' : 'Xác nhận thanh toán')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* My Subscriptions History */}
       {mySubscriptions.length > 0 && (

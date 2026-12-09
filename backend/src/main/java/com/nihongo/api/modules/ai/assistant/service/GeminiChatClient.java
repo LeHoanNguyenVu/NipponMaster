@@ -35,7 +35,7 @@ public class GeminiChatClient {
     @Value("${gemini.api.key:}")
     private String apiKey;
 
-    @Value("${gemini.chat.models:gemini-flash-lite-latest,gemini-2.5-flash-lite,gemini-3.1-flash-lite-preview,gemini-2.5-flash}")
+    @Value("${gemini.chat.models:gemini-flash-lite-latest,gemini-3.5-flash-lite,gemini-3.5-flash}")
     private String modelsConfig;
 
     private final AiMetricsService metricsService;
@@ -71,8 +71,7 @@ public class GeminiChatClient {
 
     private List<String> getModels() {
         if (modelsConfig == null || modelsConfig.isBlank()) {
-            return List.of("gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite-preview",
-                    "gemini-2.5-flash");
+            return List.of("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-flash");
         }
         return Arrays.stream(modelsConfig.split(","))
                 .map(String::trim)
@@ -247,10 +246,10 @@ public class GeminiChatClient {
 
     private HttpRequest buildRequest(String model, String method, String systemInstruction,
             List<Map<String, Object>> contents) throws Exception {
-        String url = apiBaseUrl + model + ":" + method + "?key=" + getPrimaryApiKey()
-                + ("streamGenerateContent".equals(method) ? "&alt=sse" : "");
+        String url = apiBaseUrl + model + ":" + method
+                + ("streamGenerateContent".equals(method) ? "?alt=sse" : "");
 
-        Map<String, Object> thinkingConfig = model.startsWith("gemini-3")
+        Map<String, Object> thinkingConfig = (model.startsWith("gemini-3") || model.endsWith("-latest"))
                 ? Map.of("thinkingLevel", "minimal")
                 : Map.of("thinkingBudget", 0);
 
@@ -264,6 +263,7 @@ public class GeminiChatClient {
 
         return HttpRequest.newBuilder(URI.create(url))
                 .header("Content-Type", "application/json; charset=utf-8")
+                .header("x-goog-api-key", getPrimaryApiKey())
                 .timeout(Duration.ofSeconds(90))
                 .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body), StandardCharsets.UTF_8))
                 .build();

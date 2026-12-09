@@ -38,7 +38,7 @@ public class FastGeminiTranslator {
     @Value("${gemini.api.key:}")
     private String apiKey;
 
-    @Value("${gemini.fast.models:gemini-flash-lite-latest,gemini-2.5-flash-lite,gemini-3.1-flash-lite-preview,gemini-2.5-flash}")
+    @Value("${gemini.fast.models:gemini-flash-lite-latest,gemini-3.5-flash-lite,gemini-3.5-flash}")
     private String modelsConfig;
 
     private final AiMetricsService metricsService;
@@ -79,8 +79,7 @@ public class FastGeminiTranslator {
 
     private List<String> getModelList() {
         if (modelsConfig == null || modelsConfig.isBlank()) {
-            return List.of("gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite-preview",
-                    "gemini-2.5-flash");
+            return List.of("gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-flash");
         }
         return Arrays.stream(modelsConfig.split(","))
                 .map(String::trim)
@@ -173,9 +172,8 @@ public class FastGeminiTranslator {
         String url = apiBaseUrl + model + ":" + method
                 + ("streamGenerateContent".equals(method) ? "?alt=sse" : "");
 
-        // Chỉ các model dòng Gemini 3 mới dùng thinkingLevel; Gemini 2.5 /
-        // flash-lite-latest dùng thinkingBudget: 0
-        Map<String, Object> thinkingConfig = model.startsWith("gemini-3")
+        // Gemini 3.x và các alias *-latest dùng thinkingLevel; Gemini 2.5 cũ dùng thinkingBudget: 0
+        Map<String, Object> thinkingConfig = (model.startsWith("gemini-3") || model.endsWith("-latest"))
                 ? Map.of("thinkingLevel", "minimal")
                 : Map.of("thinkingBudget", 0);
 

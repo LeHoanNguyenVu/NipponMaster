@@ -371,7 +371,9 @@ export default function SubscriptionPlanConsole() {
                     <div className="space-y-2 mb-6">
                       <div className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">Đặc Quyền Gói</div>
                       {plan.features && plan.features.length > 0 ? (
-                        plan.features.map((feat, idx) => (
+                        plan.features
+                          .flatMap((f) => String(f).replace(/\\n/g, '\n').split(/\r?\n/).map((s) => s.trim()).filter(Boolean))
+                          .map((feat, idx) => (
                           <div key={idx} className="flex items-start gap-2 text-xs text-on-surface">
                             <CheckCircle2 size={14} className="text-secondary flex-shrink-0 mt-0.5" />
                             <span>{feat}</span>

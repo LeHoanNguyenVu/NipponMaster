@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { ScreenType } from '../App';
 import { socialApi, type SocialNotificationItem } from '../api/socialApi';
+import { getUserScope } from '../utils/userScope';
 
 export interface NotificationItem {
   id: string;
@@ -29,6 +30,31 @@ const DEFAULT_NOTIFICATIONS: NotificationItem[] = [
 
 const NOTIF_LIST_KEY = 'nippon_notifications_list_v2';
 const NOTIF_READ_KEY = 'nippon_notifications_read_v2';
+
+function loadScopedLocalNotifications(scope: string): { list: NotificationItem[]; readIds: string[] } {
+  let list = DEFAULT_NOTIFICATIONS;
+  try {
+    const storedList = localStorage.getItem(`${scope}${NOTIF_LIST_KEY}`);
+    if (storedList) {
+      const parsed: NotificationItem[] = (JSON.parse(storedList) as NotificationItem[]).filter(
+        (n) =>
+          !n.id.startsWith('social-') &&
+          n.id !== 'notif-listening-200' &&
+          (n.screen as string) !== 'listening'
+      );
+      const ids = new Set(parsed.map((n) => n.id));
+      list = [...parsed, ...DEFAULT_NOTIFICATIONS.filter((n) => !ids.has(n.id))];
+    }
+  } catch {}
+
+  let readIds: string[] = [];
+  try {
+    const storedRead = localStorage.getItem(`${scope}${NOTIF_READ_KEY}`);
+    if (storedRead) readIds = JSON.parse(storedRead);
+  } catch {}
+
+  return { list, readIds };
+}
 
 function formatNotifRelativeTime(iso: string): string {
   const diffSec = Math.max(1, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -105,6 +131,7 @@ function mapRemoteNotification(n: SocialNotificationItem): NotificationItem {
 }
 
 interface NotificationState {
+  activeScope: string;
   notifications: NotificationItem[];
   readIds: string[];
   addNotification: (item: Omit<NotificationItem, 'createdAt'>) => void;
@@ -115,68 +142,65 @@ interface NotificationState {
 }
 
 export const useNotificationStore = create<NotificationState>((set, get) => {
-  let initialLocalList = DEFAULT_NOTIFICATIONS;
-  try {
-    const storedList = localStorage.getItem(NOTIF_LIST_KEY);
-    if (storedList) {
-      const parsed: NotificationItem[] = (JSON.parse(storedList) as NotificationItem[]).filter(
-        (n) =>
-          !n.id.startsWith('social-') &&
-          n.id !== 'notif-listening-200' &&
-          (n.screen as string) !== 'listening'
-      );
-      const ids = new Set(parsed.map((n) => n.id));
-      initialLocalList = [...parsed, ...DEFAULT_NOTIFICATIONS.filter((n) => !ids.has(n.id))];
-    }
-  } catch {}
-
-  let initialReadIds: string[] = [];
-  try {
-    const storedRead = localStorage.getItem(NOTIF_READ_KEY);
-    if (storedRead) initialReadIds = JSON.parse(storedRead);
-  } catch {}
+  const initialScope = getUserScope();
+  const initial = loadScopedLocalNotifications(initialScope);
 
   return {
-    notifications: initialLocalList,
-    readIds: initialReadIds,
+    activeScope: initialScope,
+    notifications: initial.list,
+    readIds: initial.readIds,
 
     addNotification: (item) => {
+      const scope = getUserScope();
       const newItem: NotificationItem = {
         ...item,
         createdAt: Date.now(),
       };
       set((state) => {
-        const filtered = state.notifications.filter((n) => n.id !== item.id);
+        const baseList = state.activeScope === scope ? state.notifications : loadScopedLocalNotifications(scope).list;
+        const baseRead = state.activeScope === scope ? state.readIds : loadScopedLocalNotifications(scope).readIds;
+        const filtered = baseList.filter((n) => n.id !== item.id);
         const updated = [newItem, ...filtered];
-        const updatedRead = state.readIds.filter((id) => id !== item.id);
+        const updatedRead = baseRead.filter((id) => id !== item.id);
         try {
           const localOnly = updated.filter((n) => !n.remoteId).slice(0, 15);
-          localStorage.setItem(NOTIF_LIST_KEY, JSON.stringify(localOnly));
-          localStorage.setItem(NOTIF_READ_KEY, JSON.stringify(updatedRead.filter((id) => !id.startsWith('social-'))));
+          localStorage.setItem(`${scope}${NOTIF_LIST_KEY}`, JSON.stringify(localOnly));
+          localStorage.setItem(`${scope}${NOTIF_READ_KEY}`, JSON.stringify(updatedRead.filter((id) => !id.startsWith('social-'))));
         } catch {}
-        return { notifications: updated, readIds: updatedRead };
+        return { activeScope: scope, notifications: updated, readIds: updatedRead };
       });
     },
 
     syncRemoteNotifications: async () => {
+      const scope = getUserScope();
+      const scopedLocal = loadScopedLocalNotifications(scope);
       try {
         const remote = await socialApi.listNotifications(20);
         const mapped = remote.map(mapRemoteNotification);
         const remoteReadIds = remote.filter((r) => r.read).map((r) => `social-${r.id}`);
         set((state) => {
-          const localOnly = state.notifications.filter((n) => !n.remoteId);
-          const localReadOnly = state.readIds.filter((id) => !id.startsWith('social-'));
+          const localOnly = state.activeScope === scope
+            ? state.notifications.filter((n) => !n.remoteId)
+            : scopedLocal.list;
+          const localReadOnly = state.activeScope === scope
+            ? state.readIds.filter((id) => !id.startsWith('social-'))
+            : scopedLocal.readIds.filter((id) => !id.startsWith('social-'));
           return {
+            activeScope: scope,
             notifications: [...mapped, ...localOnly],
             readIds: Array.from(new Set([...localReadOnly, ...remoteReadIds])),
           };
         });
       } catch {
-        // Giữ thông báo cục bộ nếu backend chưa restart để nạp bảng V42
+        // Khi đổi tài khoản vẫn làm mới thông báo cục bộ theo scope mới để không lộ thông báo user trước
+        if (get().activeScope !== scope) {
+          set({ activeScope: scope, notifications: scopedLocal.list, readIds: scopedLocal.readIds });
+        }
       }
     },
 
     markAsRead: (id: string) => {
+      const scope = getUserScope();
       const target = get().notifications.find((n) => n.id === id);
       if (target?.remoteId) {
         socialApi.markNotificationRead(target.remoteId).catch(() => {});
@@ -186,25 +210,26 @@ export const useNotificationStore = create<NotificationState>((set, get) => {
         const updated = [...state.readIds, id];
         try {
           localStorage.setItem(
-            NOTIF_READ_KEY,
+            `${scope}${NOTIF_READ_KEY}`,
             JSON.stringify(updated.filter((rid) => !rid.startsWith('social-')))
           );
         } catch {}
-        return { readIds: updated };
+        return { activeScope: scope, readIds: updated };
       });
     },
 
     markAllAsRead: () => {
+      const scope = getUserScope();
       socialApi.markAllNotificationsRead().catch(() => {});
       set((state) => {
         const allIds = state.notifications.map((n) => n.id);
         try {
           localStorage.setItem(
-            NOTIF_READ_KEY,
+            `${scope}${NOTIF_READ_KEY}`,
             JSON.stringify(allIds.filter((rid) => !rid.startsWith('social-')))
           );
         } catch {}
-        return { readIds: allIds };
+        return { activeScope: scope, readIds: allIds };
       });
     },
 

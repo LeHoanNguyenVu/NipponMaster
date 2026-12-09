@@ -88,6 +88,7 @@ export default function SenseiChat({ quickAsk, onConsumeQuickAsk }: SenseiChatPr
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [editingSessionId, setEditingSessionId] = useState<number | null>(null);
@@ -298,6 +299,7 @@ export default function SenseiChat({ quickAsk, onConsumeQuickAsk }: SenseiChatPr
 
     setMessages((prev) => [...prev, userMsg, botPlaceholder]);
     setIsStreaming(true);
+    setLastFailedPrompt(null);
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -319,6 +321,7 @@ export default function SenseiChat({ quickAsk, onConsumeQuickAsk }: SenseiChatPr
           },
           onDone: (saved) => {
             setIsStreaming(false);
+            setLastFailedPrompt(null);
             setMessages((prev) => prev.map((m) => (m.id === tempBotId ? saved : m)));
             setSessions((prev) =>
               prev.map((s) =>
@@ -338,12 +341,16 @@ export default function SenseiChat({ quickAsk, onConsumeQuickAsk }: SenseiChatPr
           },
           onError: (err) => {
             setIsStreaming(false);
+            setMessages((prev) => prev.filter((m) => !(m.id === tempBotId && !m.content.trim())));
+            setLastFailedPrompt(text);
             setError(err.message);
           },
         }
       );
     } catch (err: any) {
+      setMessages((prev) => prev.filter((m) => !(m.id === tempBotId && !m.content.trim())));
       if (err?.name !== 'AbortError') {
+        setLastFailedPrompt(text);
         setError(
           err?.message ||
             (isEn
@@ -710,9 +717,20 @@ export default function SenseiChat({ quickAsk, onConsumeQuickAsk }: SenseiChatPr
         >
           <div className="max-w-3xl mx-auto space-y-6">
             {error && (
-              <div className="p-3.5 rounded-2xl bg-error-container/25 border border-error/30 text-error text-sm flex items-start gap-2.5">
-                <AlertCircle size={18} className="shrink-0 mt-0.5" />
-                <span>{error}</span>
+              <div className="p-3.5 rounded-2xl bg-error-container/25 border border-error/30 text-error text-sm flex items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertCircle size={18} className="shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+                {lastFailedPrompt && !isStreaming && (
+                  <button
+                    type="button"
+                    onClick={() => handleSend(lastFailedPrompt)}
+                    className="px-3 py-1.5 rounded-xl bg-error text-on-error text-xs font-bold shrink-0 cursor-pointer hover:opacity-90"
+                  >
+                    {isEn ? 'Retry' : 'Thử lại'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -883,7 +901,7 @@ export default function SenseiChat({ quickAsk, onConsumeQuickAsk }: SenseiChatPr
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     handleSend();
                   }

@@ -28,12 +28,12 @@ import java.util.*;
 @Component
 public class GeminiClient {
 
-    private static final String GEMINI_API_URL_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s";
+    private static final String GEMINI_API_URL_TEMPLATE = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent";
 
     @Value("${gemini.api.key:}")
     private String apiKey;
 
-    @Value("${gemini.model:gemini-flash-lite-latest}")
+    @Value("${gemini.model:gemini-3.5-flash-lite}")
     private String model;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -55,17 +55,17 @@ public class GeminiClient {
             List<String> candidates = new ArrayList<>();
             if (model != null && !model.isBlank())
                 candidates.add(model.trim());
-            for (String fb : List.of("gemini-flash-lite-latest", "gemini-2.5-flash-lite",
-                    "gemini-3.1-flash-lite-preview")) {
+            for (String fb : List.of("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-flash-lite-latest")) {
                 if (!candidates.contains(fb))
                     candidates.add(fb);
             }
 
             for (String candidate : candidates) {
-                String url = String.format(GEMINI_API_URL_TEMPLATE, candidate, primaryKey);
+                String url = String.format(GEMINI_API_URL_TEMPLATE, candidate);
                 HttpRequest request = HttpRequest.newBuilder()
                         .uri(URI.create(url))
                         .header("Content-Type", "application/json; charset=utf-8")
+                        .header("x-goog-api-key", primaryKey)
                         .timeout(Duration.ofSeconds(15))
                         .POST(HttpRequest.BodyPublishers.ofString(requestBodyJson, StandardCharsets.UTF_8))
                         .build();

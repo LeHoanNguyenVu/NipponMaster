@@ -248,7 +248,11 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
                   {loadingOverview ? '...' : `${(overviewData?.cumulativeRevenue ?? 0).toLocaleString('vi-VN')} ₫`}
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-on-surface-variant font-bold mt-1">
-                  <span>Chưa có giao dịch phát sinh trong DB</span>
+                  <span>
+                    {(overviewData?.cumulativeRevenue ?? 0) > 0
+                      ? 'Dữ liệu giao dịch thực từ DB'
+                      : 'Chưa có giao dịch phát sinh trong DB'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -483,7 +487,23 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
 
                 <div className="p-3.5 rounded-2xl bg-surface-container-low border border-outline-variant/20 flex items-center justify-between text-xs">
                   <span className="text-on-surface-variant">Độ trễ API thực tế (Latency):</span>
-                  <span className="font-extrabold text-emerald-600">{measuredLatency} ms (Cực Nhanh)</span>
+                  <span
+                    className={`font-extrabold ${
+                      measuredLatency < 400
+                        ? 'text-emerald-600'
+                        : measuredLatency < 1500
+                          ? 'text-amber-600'
+                          : 'text-error'
+                    }`}
+                  >
+                    {measuredLatency} ms (
+                    {measuredLatency < 400
+                      ? 'Cực Nhanh'
+                      : measuredLatency < 1500
+                        ? 'Ổn Định'
+                        : 'Chậm'}
+                    )
+                  </span>
                 </div>
               </div>
             </div>

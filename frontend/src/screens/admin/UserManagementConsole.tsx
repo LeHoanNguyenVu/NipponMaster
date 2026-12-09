@@ -14,6 +14,7 @@ export default function UserManagementConsole() {
   const [totalElements, setTotalElements] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -28,6 +29,12 @@ export default function UserManagementConsole() {
   const [newPassword, setNewPassword] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
+  // Debounce 300ms để không gửi API mỗi phím gõ
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   // Fetch users
   const fetchUsers = useCallback(async () => {
     setLoading(true);
@@ -35,7 +42,7 @@ export default function UserManagementConsole() {
       const payload: any = { page: 0, size: 200 };
       if (roleFilter !== 'ALL') payload.role = roleFilter;
       if (statusFilter !== 'ALL') payload.isActive = statusFilter === 'ACTIVE';
-      if (search.trim()) payload.search = search.trim();
+      if (debouncedSearch) payload.search = debouncedSearch;
 
       const data = await adminApi.getUsers(payload);
       const list = Array.isArray(data.content) ? data.content : [];
@@ -46,7 +53,7 @@ export default function UserManagementConsole() {
     } finally {
       setLoading(false);
     }
-  }, [roleFilter, statusFilter, search]);
+  }, [roleFilter, statusFilter, debouncedSearch]);
 
   useEffect(() => {
     fetchUsers();

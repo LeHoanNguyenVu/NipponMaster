@@ -248,6 +248,19 @@ export default function SocialDashboard({
     }
   }, [openChatTarget]);
 
+  const refreshFriends = useCallback(async () => {
+    try {
+      const [friendList, reqRes] = await Promise.all([
+        socialApi.listFriends(),
+        socialApi.listFriendRequests(),
+      ]);
+      setFriends(friendList);
+      setIncomingRequests(reqRes.incoming);
+    } catch {
+      // Nếu backend chưa migrate V41, giữ danh sách rỗng để không vỡ bảng tin
+    }
+  }, []);
+
   // Dùng SSE Push cho tin nhắn mới & lời mời kết bạn (giảm >90% polling DB ở 1,000 CCU);
   // Chỉ giữ polling dự phòng 60s khi SSE sống (hoặc 12s khi SSE tạm ngắt).
   useEffect(() => {
@@ -290,19 +303,6 @@ export default function SocialDashboard({
       window.removeEventListener('online', onActive);
     };
   }, [pollConversations, refreshFriends]);
-
-  const refreshFriends = useCallback(async () => {
-    try {
-      const [friendList, reqRes] = await Promise.all([
-        socialApi.listFriends(),
-        socialApi.listFriendRequests(),
-      ]);
-      setFriends(friendList);
-      setIncomingRequests(reqRes.incoming);
-    } catch {
-      // Nếu backend chưa migrate V41, giữ danh sách rỗng để không vỡ bảng tin
-    }
-  }, []);
 
   // Presence Heartbeat mỗi 45s (tự dừng khi tab ẩn để tiết kiệm tài nguyên) + làm mới trạng thái online bạn bè
   useEffect(() => {
