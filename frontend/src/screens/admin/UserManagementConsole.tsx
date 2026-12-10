@@ -11,8 +11,10 @@ import { adminApi, type AdminUser } from '../../api/adminApi';
 
 export default function UserManagementConsole() {
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [totalElements, setTotalElements] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -27,23 +29,31 @@ export default function UserManagementConsole() {
   const [newPassword, setNewPassword] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
 
+  // Debounce 300ms để không gửi API mỗi phím gõ
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
   // Fetch users
   const fetchUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const payload: any = {};
+      const payload: any = { page: 0, size: 200 };
       if (roleFilter !== 'ALL') payload.role = roleFilter;
       if (statusFilter !== 'ALL') payload.isActive = statusFilter === 'ACTIVE';
-      if (search.trim()) payload.search = search.trim();
+      if (debouncedSearch) payload.search = debouncedSearch;
 
       const data = await adminApi.getUsers(payload);
-      setUsers(data.content || []);
+      const list = Array.isArray(data.content) ? data.content : [];
+      setUsers(list);
+      setTotalElements(data.totalElements ?? list.length);
     } catch (err: any) {
       console.error('Lỗi tải danh sách người dùng:', err);
     } finally {
       setLoading(false);
     }
-  }, [roleFilter, statusFilter, search]);
+  }, [roleFilter, statusFilter, debouncedSearch]);
 
   useEffect(() => {
     fetchUsers();
@@ -114,7 +124,7 @@ export default function UserManagementConsole() {
   };
 
   // Quick Stats
-  const totalCount = users.length;
+  const totalCount = totalElements || users.length;
   const activeCount = users.filter(u => u.isActive).length;
   const lockedCount = users.filter(u => !u.isActive).length;
   const teacherCount = users.filter(u => u.role === 'TEACHER').length;

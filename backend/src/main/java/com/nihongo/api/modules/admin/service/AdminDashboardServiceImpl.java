@@ -30,10 +30,11 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
 
     @Override
     public AdminDashboardDTO.OverviewResponse getRealOverviewStats() {
-        // 1. REAL USER COUNTS FROM DATABASE
-        long totalUsers = userRepository.count();
-        long studentCount = userRepository.countByRole(User.Role.STUDENT);
-        long teacherCount = userRepository.countByRole(User.Role.TEACHER);
+        // Gom 1 lần query cho users + 1 lần cho subscriptions thay vì 10+ COUNT round-trips tới remote DB
+        List<User> allUsersList = userRepository.findAll();
+        long totalUsers = allUsersList.size();
+        long studentCount = allUsersList.stream().filter(u -> u.getRole() == User.Role.STUDENT).count();
+        long teacherCount = allUsersList.stream().filter(u -> u.getRole() == User.Role.TEACHER).count();
 
         // 2. REAL B2B METRICS FROM DATABASE
         List<EnterpriseOrg> orgs = enterpriseOrgRepository.findAll();
@@ -45,13 +46,13 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
         AntiCheatDTO.SecurityOverviewResponse secOverview = antiCheatService.getSecurityOverview();
         int securityScore = secOverview != null ? secOverview.getSystemSecurityScore() : 100;
 
-        // 4. REAL JLPT & STARTER LEVEL DISTRIBUTION FROM DATABASE
-        long starter = userRepository.countByJlptLevel(User.JlptLevel.STARTER) + userRepository.countByJlptLevelIsNull();
-        long n5 = userRepository.countByJlptLevel(User.JlptLevel.N5);
-        long n4 = userRepository.countByJlptLevel(User.JlptLevel.N4);
-        long n3 = userRepository.countByJlptLevel(User.JlptLevel.N3);
-        long n2 = userRepository.countByJlptLevel(User.JlptLevel.N2);
-        long n1 = userRepository.countByJlptLevel(User.JlptLevel.N1);
+        // 4. REAL JLPT & STARTER LEVEL DISTRIBUTION (tính trực tiếp từ allUsersList)
+        long starter = allUsersList.stream().filter(u -> u.getJlptLevel() == null || u.getJlptLevel() == User.JlptLevel.STARTER).count();
+        long n5 = allUsersList.stream().filter(u -> u.getJlptLevel() == User.JlptLevel.N5).count();
+        long n4 = allUsersList.stream().filter(u -> u.getJlptLevel() == User.JlptLevel.N4).count();
+        long n3 = allUsersList.stream().filter(u -> u.getJlptLevel() == User.JlptLevel.N3).count();
+        long n2 = allUsersList.stream().filter(u -> u.getJlptLevel() == User.JlptLevel.N2).count();
+        long n1 = allUsersList.stream().filter(u -> u.getJlptLevel() == User.JlptLevel.N1).count();
 
         long sumJlpt = starter + n5 + n4 + n3 + n2 + n1;
 
@@ -64,13 +65,12 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
                 createJlptStat("N1 (Thành Thạo)", n1, sumJlpt)
         );
 
-        // 5. REAL REVENUE SUM FROM SUBSCRIPTIONS TABLE
-        Double dbRevenueSum = subscriptionRepository.sumTotalRevenue();
-        double realRevenue = dbRevenueSum != null ? dbRevenueSum : 0.0;
-
-        // REAL 12-MONTH BREAKDOWN (T1 to T12)
+        // 5. REAL REVENUE SUM & 12-MONTH BREAKDOWN FROM SUBSCRIPTIONS TABLE
         List<Subscription> allSubs = subscriptionRepository.findAll();
-        List<User> allUsersList = userRepository.findAll();
+        double realRevenue = allSubs.stream()
+                .mapToDouble(s -> s.getPlan() != null && s.getPlan().getPrice() != null ? s.getPlan().getPrice().doubleValue() : 0.0)
+                .sum();
+
         List<AdminDashboardDTO.MonthlyRevenueStat> monthlyRevenueList = new ArrayList<>();
 
         for (int m = 1; m <= 12; m++) {

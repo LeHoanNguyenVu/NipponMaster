@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
-import { 
-  Users, TrendingUp, PlusCircle, 
-  UserPlus, Copy, Check, Sparkles, 
+import {
+  Users, TrendingUp, PlusCircle,
+  UserPlus, Copy, Check, Sparkles,
   GraduationCap, FileText, BookOpen, Star,
-  Languages, Shapes, BookType, ShieldCheck
+  Languages, Shapes, BookType, ShieldCheck, Video
 } from 'lucide-react';
 import ExamBuilderStudio from './ExamBuilderStudio';
 import ContentCmsStudio from './teacher/ContentCmsStudio';
 import TeacherGradebookConsole from './teacher/TeacherGradebookConsole';
+import MiniCalendarWidget from '../components/calendar/MiniCalendarWidget';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -44,10 +45,6 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
   const [newStudentEmail, setNewStudentEmail] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchTeacherData();
-  }, []);
-
   const fetchTeacherData = async () => {
     setLoading(true);
     try {
@@ -68,6 +65,12 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    fetchTeacherData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (selectedClassId) {
@@ -135,9 +138,19 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
       {/* Header */}
       <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-secondary/10 text-secondary rounded-full text-xs font-bold uppercase tracking-wider mb-2">
-            <GraduationCap size={16} />
-            Không gian Giảng viên
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-secondary/10 text-secondary rounded-full text-xs font-bold uppercase tracking-wider">
+              <GraduationCap size={16} />
+              Không gian Giảng viên
+            </div>
+            <button
+              type="button"
+              onClick={() => { window.location.hash = '#/meet'; }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 bg-primary text-on-primary rounded-full text-xs font-bold cursor-pointer hover:opacity-95 shadow-xs"
+            >
+              <Video size={14} />
+              Phòng học Online
+            </button>
           </div>
           <h1 className="text-4xl font-bold text-on-surface mb-2 tracking-tight">
             Xin chào, {username || 'Giảng viên'}!
@@ -163,11 +176,10 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  isActive
-                    ? 'bg-primary text-on-primary shadow-sm'
-                    : 'text-on-surface-variant hover:bg-surface-container-high'
-                }`}
+                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${isActive
+                  ? 'bg-primary text-on-primary shadow-sm'
+                  : 'text-on-surface-variant hover:bg-surface-container-high'
+                  }`}
               >
                 <Icon size={16} />
                 {tab.label}
@@ -249,9 +261,14 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                             {copiedCode === c.joinCode ? <Check size={14} className="text-secondary" /> : <Copy size={14} />}
                           </button>
                         </div>
-                        <Button variant="ghost" size="sm" onClick={() => { setSelectedClassId(c.id); setActiveTab('classes'); }}>
-                          Chi tiết
-                        </Button>
+                        <div className="flex items-center gap-1.5">
+                          <Button variant="ghost" size="sm" onClick={() => { setSelectedClassId(c.id); setActiveTab('classes'); }}>
+                            Học viên
+                          </Button>
+                          <Button variant="primary" size="sm" onClick={() => { window.location.hash = `#/courses/${c.id}`; }}>
+                            Mở khóa học →
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -259,8 +276,11 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
               )}
             </div>
 
-            {/* Quick Content Studio Banner */}
-            <div className="col-span-1 lg:col-span-4 bg-gradient-to-br from-primary/10 via-surface-container-lowest to-surface-container-low rounded-3xl p-6 border border-primary/20 flex flex-col justify-between gap-6">
+            {/* Right Column: Live Teaching Calendar + Quick Content Studio */}
+            <div className="col-span-1 lg:col-span-4 space-y-5">
+              <MiniCalendarWidget canManage title="Lịch giảng dạy" />
+
+              <div className="bg-gradient-to-br from-primary/10 via-surface-container-lowest to-surface-container-low rounded-3xl p-6 border border-primary/20 flex flex-col justify-between gap-6">
               <div>
                 <div className="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center mb-4">
                   <Sparkles size={20} />
@@ -284,6 +304,7 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                 <Button variant="primary" className="w-full mt-2" icon={<FileText size={16} />} onClick={() => { setActiveTab('exams'); setShowExamStudio(true); }}>
                   ✍️ Studio Tạo Đề Thi JLPT
                 </Button>
+              </div>
               </div>
             </div>
           </div>
@@ -310,11 +331,10 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                 <div
                   key={c.id}
                   onClick={() => setSelectedClassId(c.id)}
-                  className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-                    selectedClassId === c.id
-                      ? 'bg-primary/10 border-primary text-on-surface shadow-sm'
-                      : 'bg-surface-container-lowest border-outline-variant hover:border-outline'
-                  }`}
+                  className={`p-4 rounded-2xl border transition-all cursor-pointer ${selectedClassId === c.id
+                    ? 'bg-primary/10 border-primary text-on-surface shadow-sm'
+                    : 'bg-surface-container-lowest border-outline-variant hover:border-outline'
+                    }`}
                 >
                   <div className="flex justify-between items-center mb-2">
                     <Badge variant="crimson">{c.level}</Badge>
@@ -338,7 +358,7 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                       </div>
                       <p className="text-xs text-on-surface-variant mt-1">Mã lớp: <span className="font-mono font-bold text-primary">{selectedClass.joinCode}</span></p>
                     </div>
-                    
+
                     {/* Add student form */}
                     <form onSubmit={handleAddStudent} className="flex gap-2 w-full sm:w-auto">
                       <Input
@@ -448,11 +468,10 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                     <button
                       key={lvl}
                       onClick={() => setExamLevelFilter(lvl)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                        examLevelFilter === lvl
-                          ? 'bg-primary text-on-primary shadow-sm'
-                          : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
-                      }`}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${examLevelFilter === lvl
+                        ? 'bg-primary text-on-primary shadow-sm'
+                        : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
+                        }`}
                     >
                       {lvl === 'ALL' ? '🔍 Tất cả' : lvl}
                     </button>
@@ -494,9 +513,8 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                         <div>
                           <div className="flex items-center justify-between mb-2">
                             <Badge variant="crimson">{ex.jlptLevel || 'N5'}</Badge>
-                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              ex.isPublished ? 'bg-secondary/15 text-secondary' : 'bg-surface-container text-on-surface-variant'
-                            }`}>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${ex.isPublished ? 'bg-secondary/15 text-secondary' : 'bg-surface-container text-on-surface-variant'
+                              }`}>
                               {ex.isPublished ? '✅ Đã xuất bản' : '📝 Bản nháp'}
                             </span>
                           </div>

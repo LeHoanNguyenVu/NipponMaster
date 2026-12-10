@@ -1,22 +1,86 @@
-import { useState, useRef, useEffect } from 'react';
+import { Component, type ErrorInfo, type ReactNode, useState, useRef, useEffect } from 'react';
 import { 
   Users, BookOpen, ShieldCheck, Activity, LayoutDashboard, 
   CreditCard, Building2, MailCheck, TrendingUp, 
-  CheckCircle2, Clock, Zap, Cpu, Server, Database, Lock, RefreshCw
+  CheckCircle2, Clock, Zap, Cpu, Server, Database, Lock, RefreshCw, Bot, Newspaper
 } from 'lucide-react';
 import UserManagementConsole from './admin/UserManagementConsole';
 import SubscriptionPlanConsole from './admin/SubscriptionPlanConsole';
 import EnterpriseManagementConsole from './admin/EnterpriseManagementConsole';
 import AntiCheatConsole from './admin/AntiCheatConsole';
 import RetentionCampaignConsole from './admin/RetentionCampaignConsole';
+import AiTelemetryConsole from './admin/AiTelemetryConsole';
+import ReadingManagementConsole from './admin/ReadingManagementConsole';
+import SocialModerationConsole from './admin/SocialModerationConsole';
 import { adminDashboardApi, type AdminOverviewData } from '../api/adminDashboardApi';
 
 interface DashboardAdminProps {
   username?: string;
 }
 
+class TabErrorBoundary extends Component<{ resetKey: string; children: ReactNode }, { hasError: boolean; message: string }> {
+  state = { hasError: false, message: '' };
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || 'Lỗi hiển thị nội dung tab.' };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Admin tab render error:', error, info);
+  }
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-8 rounded-3xl bg-error-container/30 border border-error/30 text-center space-y-3">
+          <p className="text-sm font-bold text-error">Không thể hiển thị mục này: {this.state.message}</p>
+          <button
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer"
+          >
+            Thử lại
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+type AdminTabId = 'overview' | 'users' | 'subscriptions' | 'enterprise' | 'security' | 'retention' | 'ai' | 'reading' | 'social';
+const ADMIN_TABS: ReadonlySet<string> = new Set<AdminTabId>([
+  'overview', 'users', 'subscriptions', 'enterprise', 'security', 'retention', 'ai', 'reading', 'social',
+]);
+
+function parseAdminTabFromHash(hash: string): AdminTabId {
+  const m = /^#\/dashboard\/([a-z]+)$/i.exec(hash.trim());
+  const tab = m?.[1]?.toLowerCase();
+  if (tab && ADMIN_TABS.has(tab)) return tab as AdminTabId;
+  return 'overview';
+}
+
 export default function DashboardAdmin({ username }: DashboardAdminProps) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'users' | 'subscriptions' | 'enterprise' | 'security' | 'retention'>('overview');
+  const [activeTab, setActiveTab] = useState<AdminTabId>(() => parseAdminTabFromHash(window.location.hash));
+
+  const selectTab = (tab: AdminTabId) => {
+    setActiveTab(tab);
+    const targetHash = tab === 'overview' ? '#/dashboard' : `#/dashboard/${tab}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  };
+
+  useEffect(() => {
+    const onHashChange = () => {
+      if (window.location.hash.toLowerCase().startsWith('#/dashboard')) {
+        setActiveTab(parseAdminTabFromHash(window.location.hash));
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   // Real Dynamic Data State (100% PURE REAL DATABASE DATA)
   const [overviewData, setOverviewData] = useState<AdminOverviewData | null>(null);
@@ -123,13 +187,16 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
             { id: 'enterprise', label: '🏫 Trường Học & Doanh Nghiệp B2B', icon: Building2 },
             { id: 'security', label: '🛡️ An Ninh & Anti-Cheat', icon: ShieldCheck },
             { id: 'retention', label: '📩 Tự Động Hóa Retention', icon: MailCheck },
+            { id: 'ai', label: '🤖 Giám Sát AI & RAG', icon: Bot },
+            { id: 'reading', label: '📰 Quản Lý Luyện Đọc', icon: Newspaper },
+            { id: 'social', label: '💬 Kiểm Duyệt Cộng Đồng', icon: ShieldCheck },
           ].map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id as any)}
+                onClick={() => selectTab(tab.id as AdminTabId)}
                 className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                   isActive
                     ? 'bg-primary text-on-primary shadow-sm'
@@ -144,6 +211,7 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
         </div>
       </div>
 
+      <TabErrorBoundary resetKey={activeTab}>
       {/* 📊 TAB 1: EXECUTIVE OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-8 animate-fade-in">
@@ -180,7 +248,11 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
                   {loadingOverview ? '...' : `${(overviewData?.cumulativeRevenue ?? 0).toLocaleString('vi-VN')} ₫`}
                 </div>
                 <div className="flex items-center gap-1.5 text-xs text-on-surface-variant font-bold mt-1">
-                  <span>Chưa có giao dịch phát sinh trong DB</span>
+                  <span>
+                    {(overviewData?.cumulativeRevenue ?? 0) > 0
+                      ? 'Dữ liệu giao dịch thực từ DB'
+                      : 'Chưa có giao dịch phát sinh trong DB'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -274,7 +346,7 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
                     <span className="w-3 h-3 rounded-md bg-primary" /> Doanh Thu Subscriptions thực: {(overviewData?.cumulativeRevenue ?? 0).toLocaleString('vi-VN')} ₫
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <span className="w-3 h-3 rounded-md bg-secondary" /> Học Viên trong DB: {overviewData?.totalUsers ?? 0} HV
+                    <span className="w-3 h-3 rounded-md bg-secondary" /> Học Viên trong DB: {overviewData?.vipStudentsCount ?? 0} HV
                   </span>
                 </div>
                 <span>Phân kỳ: <strong className="text-emerald-600">Đủ 12 Tháng (T1 - T12)</strong></span>
@@ -415,7 +487,23 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
 
                 <div className="p-3.5 rounded-2xl bg-surface-container-low border border-outline-variant/20 flex items-center justify-between text-xs">
                   <span className="text-on-surface-variant">Độ trễ API thực tế (Latency):</span>
-                  <span className="font-extrabold text-emerald-600">{measuredLatency} ms (Cực Nhanh)</span>
+                  <span
+                    className={`font-extrabold ${
+                      measuredLatency < 400
+                        ? 'text-emerald-600'
+                        : measuredLatency < 1500
+                          ? 'text-amber-600'
+                          : 'text-error'
+                    }`}
+                  >
+                    {measuredLatency} ms (
+                    {measuredLatency < 400
+                      ? 'Cực Nhanh'
+                      : measuredLatency < 1500
+                        ? 'Ổn Định'
+                        : 'Chậm'}
+                    )
+                  </span>
                 </div>
               </div>
             </div>
@@ -457,6 +545,28 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
           <RetentionCampaignConsole />
         </div>
       )}
+
+      {/* TAB 7: AI & RAG TELEMETRY CONSOLE */}
+      {activeTab === 'ai' && (
+        <div className="animate-fade-in">
+          <AiTelemetryConsole />
+        </div>
+      )}
+
+      {/* TAB 8: READING ROOM MANAGEMENT CONSOLE */}
+      {activeTab === 'reading' && (
+        <div className="animate-fade-in">
+          <ReadingManagementConsole />
+        </div>
+      )}
+
+      {/* TAB 9: SOCIAL COMMUNITY MODERATION CONSOLE */}
+      {activeTab === 'social' && (
+        <div className="animate-fade-in">
+          <SocialModerationConsole />
+        </div>
+      )}
+      </TabErrorBoundary>
     </div>
   );
 }

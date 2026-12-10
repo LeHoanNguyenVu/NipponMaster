@@ -1,6 +1,8 @@
 package com.nihongo.api.common.exception;
 
 import com.nihongo.api.common.dto.ApiResponse;
+import com.nihongo.api.modules.ai.core.AiRateLimitException;
+import com.nihongo.api.modules.social.common.SocialRateLimitException;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -22,6 +24,24 @@ import java.util.Map;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @ExceptionHandler(AiRateLimitException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAiRateLimit(AiRateLimitException ex) {
+        log.warn("AI rate limit triggered: {}", ex.getMessage());
+        return ResponseEntity
+                .status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
+                .body(ApiResponse.error(ex.getMessage()));
+    }
+
+    @ExceptionHandler(SocialRateLimitException.class)
+    public ResponseEntity<ApiResponse<Void>> handleSocialRateLimit(SocialRateLimitException ex) {
+        log.warn("Social rate limit triggered: {}", ex.getMessage());
+        return ResponseEntity
+                .status(HttpStatus.TOO_MANY_REQUESTS)
+                .header("Retry-After", String.valueOf(ex.getRetryAfterSeconds()))
+                .body(ApiResponse.error(ex.getMessage()));
+    }
+
     /**
      * Xử lý lỗi không tìm thấy dữ liệu (404)
      */
@@ -39,6 +59,17 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ApiResponse<Void>> handleBusiness(BusinessException ex) {
         log.warn("Business error: {}", ex.getMessage());
+        return ResponseEntity
+                .status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error(ex.getMessage()));
+    }
+
+    /**
+     * Xử lý lỗi tham số đầu vào không hợp lệ (400)
+     */
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<ApiResponse<Void>> handleIllegalArgument(IllegalArgumentException ex) {
+        log.warn("Invalid argument: {}", ex.getMessage());
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
                 .body(ApiResponse.error(ex.getMessage()));
@@ -86,6 +117,17 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * Xử lý lỗi không tìm thấy tài nguyên tĩnh hoặc route API (404)
+     */
+    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleNoResourceFound(org.springframework.web.servlet.resource.NoResourceFoundException ex) {
+        log.warn("Resource/route not found: {}", ex.getResourcePath());
+        return ResponseEntity
+                .status(HttpStatus.NOT_FOUND)
+                .body(ApiResponse.error("Không tìm thấy tài nguyên: " + ex.getResourcePath()));
+    }
+
+    /**
      * Xử lý mọi lỗi không mong muốn (500)
      */
     @ExceptionHandler(Exception.class)
@@ -104,12 +146,8 @@ public class GlobalExceptionHandler {
         }
 
         log.error("Unexpected error: ", ex);
-        String details = ex.getMessage() != null ? ex.getMessage() : ex.toString();
-        if (ex.getCause() != null) {
-            details += " | Cause: " + ex.getCause().getMessage();
-        }
         return ResponseEntity
                 .status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(ApiResponse.error("Lỗi hệ thống: " + details));
+                .body(ApiResponse.error("Lỗi hệ thống nội bộ. Vui lòng thử lại sau."));
     }
 }

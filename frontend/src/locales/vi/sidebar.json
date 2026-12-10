@@ -1,0 +1,28 @@
+{
+  "brand": "NipponMaster",
+  "modules": {
+    "dashboard": "Bảng tin",
+    "courses": "Khóa học",
+    "meet": "Phòng học Online",
+    "beginner": "Khóa Nhập Môn",
+    "kanji": "Kho Hán Tự",
+    "grammar": "Ngữ Pháp",
+    "reading": "Luyện Đọc",
+    "exams": "Đề Thi JLPT",
+    "translation": "Dịch Thuật",
+    "sensei": "Trợ Lý Sensei AI",
+    "pricing": "Gói Học",
+    "teacher": "Giảng Viên",
+    "admin": "Quản Trị"
+  },
+  "sections": {
+    "learning": "Học Tập",
+    "practice": "Luyện Tập & Thi",
+    "tools": "Công Cụ",
+    "account": "Tài Khoản"
+  },
+  "lockedNotice": {
+    "title": "Module N5 Đang Khóa",
+    "desc": "Hoàn thành 5 chương Nhập Môn để tự động mở khóa Kanji, Ngữ Pháp & Thi thử!"
+  }
+}

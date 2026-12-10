@@ -1,32 +1,28 @@
 import { create } from 'zustand';
 import type { ScreenType } from '../App';
+import { socialApi, type SocialNotificationItem } from '../api/socialApi';
+import { getUserScope } from '../utils/userScope';
 
 export interface NotificationItem {
   id: string;
+  remoteId?: number;
   icon: string;
+  avatarUrl?: string | null;
   title: string;
   desc: string;
   time: string;
   screen?: ScreenType;
+  targetHash?: string;
   createdAt: number;
 }
 
 const DEFAULT_NOTIFICATIONS: NotificationItem[] = [
   {
-    id: 'notif-listening-200',
-    icon: '🎧',
-    title: 'Phòng Luyện Nghe Tình Huống Thực Tế',
-    desc: 'Kho 200 bài nghe tình huống chuẩn JLPT N5-N1 đã mở khóa sẵn sàng cho bạn luyện tập!',
-    time: '5 phút trước',
-    screen: 'listening',
-    createdAt: Date.now() - 5 * 60 * 1000,
-  },
-  {
     id: 'notif-jlpt-exam',
     icon: '📝',
     title: 'Đề Thi Thử JLPT Mới',
     desc: 'Đề thi thử JLPT các cấp độ N5 - N1 đã sẵn sàng để bạn thử sức.',
-    time: '1 giờ trước',
+    time: 'Hệ thống',
     screen: 'exams',
     createdAt: Date.now() - 60 * 60 * 1000,
   },
@@ -35,75 +31,205 @@ const DEFAULT_NOTIFICATIONS: NotificationItem[] = [
 const NOTIF_LIST_KEY = 'nippon_notifications_list_v2';
 const NOTIF_READ_KEY = 'nippon_notifications_read_v2';
 
+function loadScopedLocalNotifications(scope: string): { list: NotificationItem[]; readIds: string[] } {
+  let list = DEFAULT_NOTIFICATIONS;
+  try {
+    const storedList = localStorage.getItem(`${scope}${NOTIF_LIST_KEY}`);
+    if (storedList) {
+      const parsed: NotificationItem[] = (JSON.parse(storedList) as NotificationItem[]).filter(
+        (n) =>
+          !n.id.startsWith('social-') &&
+          n.id !== 'notif-listening-200' &&
+          (n.screen as string) !== 'listening'
+      );
+      const ids = new Set(parsed.map((n) => n.id));
+      list = [...parsed, ...DEFAULT_NOTIFICATIONS.filter((n) => !ids.has(n.id))];
+    }
+  } catch {}
+
+  let readIds: string[] = [];
+  try {
+    const storedRead = localStorage.getItem(`${scope}${NOTIF_READ_KEY}`);
+    if (storedRead) readIds = JSON.parse(storedRead);
+  } catch {}
+
+  return { list, readIds };
+}
+
+function formatNotifRelativeTime(iso: string): string {
+  const diffSec = Math.max(1, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return 'Vừa xong';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} phút trước`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} giờ trước`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay} ngày trước`;
+}
+
+function mapRemoteNotification(n: SocialNotificationItem): NotificationItem {
+  const actor = n.actorName || 'Một học viên';
+  let icon = '🔔';
+  let title = `${actor} vừa tương tác với bạn`;
+  let desc = n.previewText || '';
+  let targetHash = '#/dashboard';
+
+  switch (n.type) {
+    case 'POST_REACTION':
+      icon = '❤️';
+      title = `${actor} đã bày tỏ cảm xúc bài viết của bạn`;
+      desc = n.previewText ? `"${n.previewText}"` : 'Nhấn để xem trên Bảng tin';
+      break;
+    case 'POST_COMMENT':
+      icon = '💬';
+      title = `${actor} đã bình luận bài viết của bạn`;
+      desc = n.previewText ? `"${n.previewText}"` : 'Nhấn để xem bình luận';
+      break;
+    case 'COMMENT_REPLY':
+      icon = '↩️';
+      title = `${actor} đã trả lời bình luận của bạn`;
+      desc = n.previewText ? `"${n.previewText}"` : 'Nhấn để xem phản hồi';
+      break;
+    case 'FRIEND_REQUEST':
+      icon = '👋';
+      title = `${actor} đã gửi lời mời kết bạn`;
+      desc = 'Mở mục Bạn bè để Chấp nhận hoặc Xóa lời mời.';
+      targetHash = '#/dashboard/friends';
+      break;
+    case 'FRIEND_ACCEPTED':
+      icon = '🤝';
+      title = `${actor} đã chấp nhận lời mời kết bạn`;
+      desc = 'Hai bạn đã có thể nhắn tin và cùng học trên Bảng tin.';
+      targetHash = '#/dashboard/friends';
+      break;
+    case 'VIDEO_LIKE':
+      icon = '🎬';
+      title = `${actor} đã thích thước phim của bạn`;
+      desc = 'Mở Bảng tin để xem thước phim.';
+      break;
+    case 'VIDEO_COMMENT':
+      icon = '💬';
+      title = `${actor} đã bình luận thước phim của bạn`;
+      desc = n.previewText ? `"${n.previewText}"` : 'Mở Bảng tin để xem bình luận.';
+      break;
+    default:
+      break;
+  }
+
+  return {
+    id: `social-${n.id}`,
+    remoteId: n.id,
+    icon,
+    avatarUrl: n.actorAvatarUrl,
+    title,
+    desc,
+    time: formatNotifRelativeTime(n.createdAt),
+    screen: 'dashboard',
+    targetHash,
+    createdAt: new Date(n.createdAt).getTime(),
+  };
+}
+
 interface NotificationState {
+  activeScope: string;
   notifications: NotificationItem[];
   readIds: string[];
   addNotification: (item: Omit<NotificationItem, 'createdAt'>) => void;
+  syncRemoteNotifications: () => Promise<void>;
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
   getUnreadCount: () => number;
 }
 
 export const useNotificationStore = create<NotificationState>((set, get) => {
-  // Load stored custom notifications + defaults
-  let initialList = DEFAULT_NOTIFICATIONS;
-  try {
-    const storedList = localStorage.getItem(NOTIF_LIST_KEY);
-    if (storedList) {
-      const parsed: NotificationItem[] = JSON.parse(storedList);
-      // Merge unique by id
-      const ids = new Set(parsed.map((n) => n.id));
-      initialList = [...parsed, ...DEFAULT_NOTIFICATIONS.filter((n) => !ids.has(n.id))];
-    }
-  } catch {}
-
-  let initialReadIds: string[] = [];
-  try {
-    const storedRead = localStorage.getItem(NOTIF_READ_KEY);
-    if (storedRead) initialReadIds = JSON.parse(storedRead);
-  } catch {}
+  const initialScope = getUserScope();
+  const initial = loadScopedLocalNotifications(initialScope);
 
   return {
-    notifications: initialList,
-    readIds: initialReadIds,
+    activeScope: initialScope,
+    notifications: initial.list,
+    readIds: initial.readIds,
 
     addNotification: (item) => {
+      const scope = getUserScope();
       const newItem: NotificationItem = {
         ...item,
         createdAt: Date.now(),
       };
       set((state) => {
-        // Prevent duplicate IDs
-        const filtered = state.notifications.filter((n) => n.id !== item.id);
+        const baseList = state.activeScope === scope ? state.notifications : loadScopedLocalNotifications(scope).list;
+        const baseRead = state.activeScope === scope ? state.readIds : loadScopedLocalNotifications(scope).readIds;
+        const filtered = baseList.filter((n) => n.id !== item.id);
         const updated = [newItem, ...filtered];
-        // Unmark this notification as read so it counts as new
-        const updatedRead = state.readIds.filter((id) => id !== item.id);
+        const updatedRead = baseRead.filter((id) => id !== item.id);
         try {
-          localStorage.setItem(NOTIF_LIST_KEY, JSON.stringify(updated.slice(0, 20)));
-          localStorage.setItem(NOTIF_READ_KEY, JSON.stringify(updatedRead));
+          const localOnly = updated.filter((n) => !n.remoteId).slice(0, 15);
+          localStorage.setItem(`${scope}${NOTIF_LIST_KEY}`, JSON.stringify(localOnly));
+          localStorage.setItem(`${scope}${NOTIF_READ_KEY}`, JSON.stringify(updatedRead.filter((id) => !id.startsWith('social-'))));
         } catch {}
-        return { notifications: updated, readIds: updatedRead };
+        return { activeScope: scope, notifications: updated, readIds: updatedRead };
       });
     },
 
+    syncRemoteNotifications: async () => {
+      const scope = getUserScope();
+      const scopedLocal = loadScopedLocalNotifications(scope);
+      try {
+        const remote = await socialApi.listNotifications(20);
+        const mapped = remote.map(mapRemoteNotification);
+        const remoteReadIds = remote.filter((r) => r.read).map((r) => `social-${r.id}`);
+        set((state) => {
+          const localOnly = state.activeScope === scope
+            ? state.notifications.filter((n) => !n.remoteId)
+            : scopedLocal.list;
+          const localReadOnly = state.activeScope === scope
+            ? state.readIds.filter((id) => !id.startsWith('social-'))
+            : scopedLocal.readIds.filter((id) => !id.startsWith('social-'));
+          return {
+            activeScope: scope,
+            notifications: [...mapped, ...localOnly],
+            readIds: Array.from(new Set([...localReadOnly, ...remoteReadIds])),
+          };
+        });
+      } catch {
+        // Khi đổi tài khoản vẫn làm mới thông báo cục bộ theo scope mới để không lộ thông báo user trước
+        if (get().activeScope !== scope) {
+          set({ activeScope: scope, notifications: scopedLocal.list, readIds: scopedLocal.readIds });
+        }
+      }
+    },
+
     markAsRead: (id: string) => {
+      const scope = getUserScope();
+      const target = get().notifications.find((n) => n.id === id);
+      if (target?.remoteId) {
+        socialApi.markNotificationRead(target.remoteId).catch(() => {});
+      }
       set((state) => {
         if (state.readIds.includes(id)) return state;
         const updated = [...state.readIds, id];
         try {
-          localStorage.setItem(NOTIF_READ_KEY, JSON.stringify(updated));
+          localStorage.setItem(
+            `${scope}${NOTIF_READ_KEY}`,
+            JSON.stringify(updated.filter((rid) => !rid.startsWith('social-')))
+          );
         } catch {}
-        return { readIds: updated };
+        return { activeScope: scope, readIds: updated };
       });
     },
 
     markAllAsRead: () => {
+      const scope = getUserScope();
+      socialApi.markAllNotificationsRead().catch(() => {});
       set((state) => {
         const allIds = state.notifications.map((n) => n.id);
         try {
-          localStorage.setItem(NOTIF_READ_KEY, JSON.stringify(allIds));
+          localStorage.setItem(
+            `${scope}${NOTIF_READ_KEY}`,
+            JSON.stringify(allIds.filter((rid) => !rid.startsWith('social-')))
+          );
         } catch {}
-        return { readIds: allIds };
+        return { activeScope: scope, readIds: allIds };
       });
     },
 

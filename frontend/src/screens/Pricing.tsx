@@ -3,6 +3,7 @@ import { Crown, Check, Sparkles, Shield, Zap, Star, ArrowRight, BadgeCheck, Lock
 import { Button } from '../components/ui/Button';
 import { subscriptionApi, type SubscriptionPlan, type UserSubscription } from '../api/subscriptionApi';
 import { useAuthStore } from '../store/useAuthStore';
+import { useTranslation } from 'react-i18next';
 import gsap from 'gsap';
 
 const levelEmoji: Record<string, string> = {
@@ -21,12 +22,21 @@ function formatPrice(price: number): string {
   return price.toLocaleString('vi-VN');
 }
 
+function normalizeFeatures(features?: string[]): string[] {
+  if (!Array.isArray(features)) return [];
+  return features.flatMap((f) =>
+    String(f).replace(/\\n/g, '\n').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+  );
+}
+
 export default function Pricing() {
+  const { t, i18n } = useTranslation(['pricing', 'common']);
   const containerRef = useRef<HTMLDivElement>(null);
   const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
   const [mySubscriptions, setMySubscriptions] = useState<UserSubscription[]>([]);
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState<number | null>(null);
+  const [confirmPlan, setConfirmPlan] = useState<SubscriptionPlan | null>(null);
   const [successPlanId, setSuccessPlanId] = useState<number | null>(null);
   const { user, fetchMe } = useAuthStore();
 
@@ -114,7 +124,7 @@ export default function Pricing() {
       ]);
       setMySubscriptions(subData);
     } catch (err: any) {
-      alert(err?.message || 'Lỗi thanh toán. Vui lòng thử lại.');
+      alert(err?.message || (i18n.language === 'en' ? 'Payment error. Please try again.' : 'Lỗi thanh toán. Vui lòng thử lại.'));
     } finally {
       setPurchasing(null);
     }
@@ -144,13 +154,16 @@ export default function Pricing() {
       <header className="text-center max-w-2xl mx-auto space-y-4 pricing-fade-in">
         <div className="inline-flex items-center gap-2 px-4 py-1.5 bg-primary/8 text-primary rounded-full text-xs font-bold uppercase tracking-widest">
           <Crown size={14} />
-          Gói Học Premium
+          {t('pricing:badge', 'Gói Học Premium')}
         </div>
-        <h1 className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight leading-tight">
-          Đầu tư cho <span style={{ color: '#c01538' }}>tương lai</span> tiếng Nhật của bạn
-        </h1>
+        <h1
+          className="text-4xl md:text-5xl font-extrabold text-on-surface tracking-tight leading-tight"
+          dangerouslySetInnerHTML={{
+            __html: t('pricing:heroTitle', 'Đầu tư cho <span style="color: #c01538">tương lai</span> tiếng Nhật của bạn')
+          }}
+        />
         <p className="text-lg text-on-surface-variant leading-relaxed">
-          Chọn gói phù hợp để mở khóa toàn bộ kho tàng từ vựng, Kanji và ngữ pháp. Học không giới hạn trong 365 ngày.
+          {t('pricing:heroSubtitle', 'Chọn gói phù hợp để mở khóa toàn bộ kho tàng từ vựng, Kanji và ngữ pháp. Học không giới hạn trong 365 ngày.')}
         </p>
       </header>
 
@@ -168,10 +181,10 @@ export default function Pricing() {
           <BadgeCheck size={32} style={{ flexShrink: 0 }} />
           <div>
             <h3 style={{ fontWeight: 800, fontSize: 16, marginBottom: 4 }}>
-              🎉 Thanh toán thành công!
+              {t('pricing:success.title', '🎉 Thanh toán thành công!')}
             </h3>
             <p style={{ fontSize: 14, opacity: 0.9, margin: 0 }}>
-              Gói học đã được kích hoạt. Bạn có thể bắt đầu học ngay!
+              {t('pricing:success.desc', 'Gói học đã được kích hoạt. Bạn có thể bắt đầu học ngay!')}
             </p>
           </div>
           <button
@@ -182,7 +195,7 @@ export default function Pricing() {
               fontWeight: 600, fontSize: 13, border: 'none', cursor: 'pointer',
             }}
           >
-            Đóng
+            {t('pricing:success.close', 'Đóng')}
           </button>
         </div>
       )}
@@ -245,7 +258,7 @@ export default function Pricing() {
               </div>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 20 }}>
-                {bundlePlan.features.map((feat, i) => (
+                {normalizeFeatures(bundlePlan.features).map((feat, i) => (
                   <div
                     key={i}
                     style={{
@@ -264,14 +277,14 @@ export default function Pricing() {
 
             <div style={{ textAlign: 'center', flex: '0 0 auto' }}>
               <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
-                Chỉ từ
+                {t('pricing:bundle.startingFrom', 'Chỉ từ')}
               </div>
               <div style={{ color: '#fff', fontSize: 48, fontWeight: 900, lineHeight: 1 }}>
                 {formatPrice(bundlePlan.price)}
                 <span style={{ fontSize: 18, fontWeight: 500, opacity: 0.7 }}> ₫</span>
               </div>
               <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 13, marginTop: 4, marginBottom: 20 }}>
-                / {bundlePlan.durationDays} ngày
+                {t('pricing:bundle.daysSuffix', { days: bundlePlan.durationDays, defaultValue: `/ ${bundlePlan.durationDays} ngày` })}
               </div>
 
               {isOwned(bundlePlan) || hasFullBundle ? (
@@ -283,11 +296,11 @@ export default function Pricing() {
                     display: 'inline-flex', alignItems: 'center', gap: 8,
                   }}
                 >
-                  <BadgeCheck size={18} /> Đã sở hữu
+                  <BadgeCheck size={18} /> {t('pricing:bundle.owned', 'Đã sở hữu')}
                 </div>
               ) : (
                 <button
-                  onClick={() => handlePurchase(bundlePlan.id)}
+                  onClick={() => setConfirmPlan(bundlePlan)}
                   disabled={purchasing === bundlePlan.id}
                   style={{
                     padding: '14px 36px', borderRadius: 14,
@@ -315,7 +328,7 @@ export default function Pricing() {
                   ) : (
                     <Zap size={18} className="fill-current" />
                   )}
-                  {purchasing === bundlePlan.id ? 'Đang xử lý...' : 'Mua trọn gói ngay'}
+                  {purchasing === bundlePlan.id ? t('pricing:bundle.processing', 'Đang xử lý...') : t('pricing:bundle.buyBtn', 'Mua trọn gói ngay')}
                 </button>
               )}
             </div>
@@ -327,7 +340,7 @@ export default function Pricing() {
       <div className="flex items-center gap-4 pricing-fade-in">
         <div className="flex-1 h-px bg-outline-variant/50" />
         <span className="text-sm font-semibold text-on-surface-variant uppercase tracking-wider">
-          Hoặc chọn gói lẻ theo trình độ
+          {t('pricing:divider', 'Hoặc chọn gói lẻ theo trình độ')}
         </span>
         <div className="flex-1 h-px bg-outline-variant/50" />
       </div>
@@ -382,24 +395,29 @@ export default function Pricing() {
                 <p className="text-xs text-on-surface-variant mb-4 leading-relaxed">{plan.description}</p>
 
                 {/* Features */}
-                <ul className="space-y-2 mb-5 flex-1">
-                  {plan.features.slice(0, 4).map((feat, i) => (
-                    <li key={i} className="flex items-start gap-2 text-xs text-on-surface">
-                      <Check size={14} className="text-secondary flex-shrink-0 mt-0.5" />
-                      {feat}
-                    </li>
-                  ))}
-                  {plan.features.length > 4 && (
-                    <li className="text-xs text-on-surface-variant pl-5">
-                      +{plan.features.length - 4} tính năng khác
-                    </li>
-                  )}
-                </ul>
+                {(() => {
+                  const feats = normalizeFeatures(plan.features);
+                  return (
+                    <ul className="space-y-2 mb-5 flex-1">
+                      {feats.slice(0, 4).map((feat, i) => (
+                        <li key={i} className="flex items-start gap-2 text-xs text-on-surface">
+                          <Check size={14} className="text-secondary flex-shrink-0 mt-0.5" />
+                          {feat}
+                        </li>
+                      ))}
+                      {feats.length > 4 && (
+                        <li className="text-xs text-on-surface-variant pl-5">
+                          {t('pricing:single.moreFeatures', { count: feats.length - 4, defaultValue: `+${feats.length - 4} tính năng khác` })}
+                        </li>
+                      )}
+                    </ul>
+                  );
+                })()}
 
                 {/* Price */}
                 <div className="mb-4">
                   <span className="text-3xl font-black text-on-surface">{formatPrice(plan.price)}</span>
-                  <span className="text-sm text-on-surface-variant font-medium"> ₫ / năm</span>
+                  <span className="text-sm text-on-surface-variant font-medium">{t('pricing:single.perYear', ' ₫ / năm')}</span>
                 </div>
 
                 {/* Action */}
@@ -407,11 +425,11 @@ export default function Pricing() {
                   <div
                     className="w-full py-3 bg-secondary/10 text-secondary rounded-xl text-sm font-bold flex items-center justify-center gap-2"
                   >
-                    <BadgeCheck size={16} /> Đã sở hữu
+                    <BadgeCheck size={16} /> {t('pricing:single.owned', 'Đã sở hữu')}
                   </div>
                 ) : (
                   <Button
-                    onClick={() => handlePurchase(plan.id)}
+                    onClick={() => setConfirmPlan(plan)}
                     disabled={isPurchasing}
                     isLoading={isPurchasing}
                     variant="primary"
@@ -420,7 +438,7 @@ export default function Pricing() {
                     iconPosition="right"
                     className="w-full"
                   >
-                    {isPurchasing ? 'Đang xử lý...' : 'Mua ngay'}
+                    {isPurchasing ? t('pricing:single.processing', 'Đang xử lý...') : t('pricing:single.buyBtn', 'Mua ngay')}
                   </Button>
                 )}
               </div>
@@ -432,9 +450,9 @@ export default function Pricing() {
       {/* Trust indicators */}
       <div className="pricing-fade-in flex flex-wrap items-center justify-center gap-8 text-on-surface-variant py-6">
         {[
-          { icon: Shield, text: 'Thanh toán an toàn 100%' },
-          { icon: Sparkles, text: 'Cập nhật nội dung miễn phí' },
-          { icon: Lock, text: 'Hoàn tiền trong 7 ngày' },
+          { icon: Shield, text: t('pricing:trust.secure', 'Thanh toán an toàn 100%') },
+          { icon: Sparkles, text: t('pricing:trust.updates', 'Cập nhật nội dung miễn phí') },
+          { icon: Lock, text: t('pricing:trust.guarantee', 'Hoàn tiền trong 7 ngày') },
         ].map((item, i) => (
           <div key={i} className="flex items-center gap-2 text-sm font-medium">
             <item.icon size={16} className="text-outline" />
@@ -443,12 +461,77 @@ export default function Pricing() {
         ))}
       </div>
 
+      {/* Checkout Confirmation Modal */}
+      {confirmPlan && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => purchasing === null && setConfirmPlan(null)}
+        >
+          <div
+            className="bg-surface-container-lowest border border-outline-variant/60 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <Crown size={22} />
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-on-surface">
+                  {i18n.language === 'en' ? 'Confirm Subscription' : 'Xác nhận đăng ký gói học'}
+                </h3>
+                <p className="text-xs text-on-surface-variant">{confirmPlan.name}</p>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/40 space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-on-surface-variant">{i18n.language === 'en' ? 'Plan' : 'Gói học'}:</span>
+                <span className="font-bold text-on-surface">{confirmPlan.name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-on-surface-variant">{i18n.language === 'en' ? 'Duration' : 'Thời hạn'}:</span>
+                <span className="font-semibold text-on-surface">{confirmPlan.durationDays} {i18n.language === 'en' ? 'days' : 'ngày'}</span>
+              </div>
+              <div className="flex justify-between pt-2 border-t border-outline-variant/40">
+                <span className="font-semibold text-on-surface">{i18n.language === 'en' ? 'Total' : 'Tổng thanh toán'}:</span>
+                <span className="text-lg font-black text-primary">{formatPrice(confirmPlan.price)} ₫</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={purchasing !== null}
+                onClick={() => setConfirmPlan(null)}
+                className="px-4 py-2.5 rounded-xl border border-outline-variant/60 text-sm font-semibold text-on-surface-variant hover:bg-surface-container cursor-pointer disabled:opacity-50"
+              >
+                {i18n.language === 'en' ? 'Cancel' : 'Hủy'}
+              </button>
+              <button
+                type="button"
+                disabled={purchasing !== null}
+                onClick={async () => {
+                  const targetId = confirmPlan.id;
+                  await handlePurchase(targetId);
+                  setConfirmPlan(null);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-primary text-on-primary text-sm font-bold hover:opacity-95 cursor-pointer disabled:opacity-50"
+              >
+                {purchasing === confirmPlan.id
+                  ? (i18n.language === 'en' ? 'Processing...' : 'Đang xử lý...')
+                  : (i18n.language === 'en' ? 'Confirm Payment' : 'Xác nhận thanh toán')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* My Subscriptions History */}
       {mySubscriptions.length > 0 && (
         <div className="pricing-fade-in bg-surface-container-lowest rounded-2xl p-6 border border-outline-variant shadow-sm">
           <h2 className="text-xl font-bold text-on-surface mb-4 flex items-center gap-2">
             <BadgeCheck size={20} className="text-secondary" />
-            Lịch sử gói học đã mua
+            {t('pricing:history.title', 'Lịch sử gói học đã mua')}
           </h2>
           <div className="space-y-3">
             {mySubscriptions.map((sub) => (
@@ -469,15 +552,20 @@ export default function Pricing() {
                   <div>
                     <h4 className="text-sm font-bold text-on-surface">{sub.planName}</h4>
                     <p className="text-xs text-on-surface-variant">
-                      Thanh toán: {formatPrice(sub.amount)} {sub.currency} • {sub.paymentProvider}
+                      {t('pricing:history.paymentDetails', {
+                        amount: formatPrice(sub.amount),
+                        currency: sub.currency,
+                        provider: sub.paymentProvider,
+                        defaultValue: `Thanh toán: ${formatPrice(sub.amount)} ${sub.currency} • ${sub.paymentProvider}`
+                      })}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
                   <span className="text-xs text-on-surface-variant">
-                    {sub.startDate ? new Date(sub.startDate).toLocaleDateString('vi-VN') : '—'}
+                    {sub.startDate ? new Date(sub.startDate).toLocaleDateString(i18n.language === 'en' ? 'en-US' : 'vi-VN') : '—'}
                     {' → '}
-                    {sub.endDate ? new Date(sub.endDate).toLocaleDateString('vi-VN') : '—'}
+                    {sub.endDate ? new Date(sub.endDate).toLocaleDateString(i18n.language === 'en' ? 'en-US' : 'vi-VN') : '—'}
                   </span>
                   <span
                     className="px-3 py-1 rounded-full text-xs font-bold"
@@ -486,7 +574,7 @@ export default function Pricing() {
                       color: sub.status === 'ACTIVE' ? '#2b5f43' : '#ba1a1a',
                     }}
                   >
-                    {sub.status === 'ACTIVE' ? '✓ Đang hoạt động' : sub.status}
+                    {sub.status === 'ACTIVE' ? t('pricing:history.active', '✓ Đang hoạt động') : sub.status}
                   </span>
                 </div>
               </div>

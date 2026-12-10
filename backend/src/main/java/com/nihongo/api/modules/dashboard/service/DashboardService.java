@@ -5,6 +5,7 @@ import com.nihongo.api.modules.auth.repository.UserRepository;
 import com.nihongo.api.modules.dashboard.dto.DashboardStatsResponse;
 import com.nihongo.api.modules.grammar.repository.GrammarRepository;
 import com.nihongo.api.modules.kanji.repository.KanjiRepository;
+import com.nihongo.api.modules.reading.article.service.ReadingArticleRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -22,14 +23,15 @@ public class DashboardService {
     private final UserRepository userRepository;
     private final KanjiRepository kanjiRepository;
     private final GrammarRepository grammarRepository;
+    private final ReadingArticleRepository readingArticleRepository;
 
     @Transactional(readOnly = true)
     public DashboardStatsResponse getStats(Long userId) {
         // Lấy thông tin người dùng và Level mục tiêu
         Optional<User> userOpt = (userId != null) ? userRepository.findById(userId) : Optional.empty();
-        User.JlptLevel level = User.JlptLevel.N5;
-        String levelStr = "N5";
-        String targetLevelStr = "N5";
+        User.JlptLevel level = User.JlptLevel.STARTER;
+        String levelStr = "STARTER";
+        String targetLevelStr = "STARTER";
 
         if (userOpt.isPresent()) {
             User user = userOpt.get();
@@ -39,10 +41,6 @@ public class DashboardService {
             }
             if (user.getTargetLevel() != null) {
                 targetLevelStr = user.getTargetLevel().name();
-                try {
-                    level = User.JlptLevel.valueOf(targetLevelStr);
-                    levelStr = targetLevelStr;
-                } catch (Exception ignored) {}
             }
         }
 
@@ -57,6 +55,8 @@ public class DashboardService {
         long vocabLearned = 0;
         long kanjiLearned = (userId != null) ? Math.min(dbKanjiCount, 15) : 0;
         long grammarLearned = (userId != null) ? Math.min(dbGrammarCount, 8) : 0;
+        long readingCompleted = (userId != null) ? readingArticleRepository.countCompletedByUser(userId) : 0;
+        long readingTotal = readingArticleRepository.countPublishedVersions();
 
         int dueCardCount = 0;
         List<Object> dueCardsLimit = Collections.emptyList();
@@ -77,8 +77,8 @@ public class DashboardService {
                 .kanjiTotal(kanjiTotal)
                 .grammarLearned(grammarLearned)
                 .grammarTotal(grammarTotal)
-                .listeningCompleted(0)
-                .listeningTotal(200)
+                .readingCompleted(readingCompleted)
+                .readingTotal(readingTotal)
                 .battleWins(0)
                 .battleTotal(0)
                 .weeklyStudyMinutes(weeklyStudyMinutes)

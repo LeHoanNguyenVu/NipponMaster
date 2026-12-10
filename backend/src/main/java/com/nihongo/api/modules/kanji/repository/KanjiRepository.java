@@ -13,9 +13,12 @@ import java.util.Optional;
 
 public interface KanjiRepository extends JpaRepository<Kanji, Long> {
 
-    Optional<Kanji> findByCharacter(String character);
+    @Query("SELECT k FROM Kanji k WHERE k.character = :character ORDER BY k.id ASC LIMIT 1")
+    Optional<Kanji> findByCharacter(@Param("character") String character);
 
     Page<Kanji> findByJlptLevel(User.JlptLevel level, Pageable pageable);
+
+    Page<Kanji> findByJlptLevelIn(java.util.Collection<User.JlptLevel> levels, Pageable pageable);
 
     long countByJlptLevel(User.JlptLevel level);
 
@@ -55,4 +58,7 @@ public interface KanjiRepository extends JpaRepository<Kanji, Long> {
     List<Kanji> findNewKanjisNoExclude(
             @Param("level") User.JlptLevel level,
             Pageable pageable);
+
+    /** Lấy danh sách chữ Hán thuộc một chương theo thứ tự bài học */
+    List<Kanji> findByChapterIdOrderByChapterOrderAsc(Long chapterId);
 }

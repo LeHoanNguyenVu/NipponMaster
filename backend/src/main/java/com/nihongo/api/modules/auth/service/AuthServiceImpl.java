@@ -81,6 +81,17 @@ public class AuthServiceImpl implements AuthService {
             throw new BusinessException("Tài khoản đã bị vô hiệu hóa");
         }
 
+        // Kiểm tra đúng cổng đăng nhập Học viên / Giảng viên (Admin tự nhận diện không cần chọn cổng riêng)
+        if (request.getExpectedRole() != null && !request.getExpectedRole().isBlank()) {
+            String portal = request.getExpectedRole().trim().toUpperCase();
+            User.Role actual = user.getRole();
+            if (actual != User.Role.ADMIN
+                    && (("STUDENT".equals(portal) && actual == User.Role.TEACHER)
+                    || ("TEACHER".equals(portal) && actual != User.Role.TEACHER))) {
+                throw new BusinessException("Tài khoản không hợp lệ");
+            }
+        }
+
         log.info("Đăng nhập thành công: {}", user.getEmail());
 
         // Tạo JWT token thật
@@ -188,6 +199,26 @@ public class AuthServiceImpl implements AuthService {
         user.setAvatarUrl(avatarUrl);
         User savedUser = userRepository.save(user);
         log.info("Cập nhật ảnh đại diện thành công cho user: {}", user.getEmail());
+
+        String subStatus = subscriptionService.getSubscriptionStatus(userId);
+        return UserResponse.from(savedUser, subStatus);
+    }
+
+    @Override
+    @Transactional
+    public UserResponse updatePreferences(Long userId, UpdatePreferencesRequest request) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Người dùng", userId));
+
+        if (request.getPreferredLanguage() != null && !request.getPreferredLanguage().isBlank()) {
+            String lang = request.getPreferredLanguage().trim().toLowerCase();
+            if ("vi".equals(lang) || "en".equals(lang)) {
+                user.setPreferredLanguage(lang);
+            }
+        }
+
+        User savedUser = userRepository.save(user);
+        log.info("Cập nhật preferences thành công cho user: {}, lang: {}", user.getEmail(), user.getPreferredLanguage());
 
         String subStatus = subscriptionService.getSubscriptionStatus(userId);
         return UserResponse.from(savedUser, subStatus);

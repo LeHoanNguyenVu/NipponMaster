@@ -1,5 +1,6 @@
 package com.nihongo.api.common.security;
 
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -34,6 +35,8 @@ public class SecurityConfig {
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
                 .authorizeHttpRequests(auth -> auth
+                        // Cho phép async dispatch của SseEmitter sau khi request gốc đã được xác thực
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         // Các endpoint công khai (không cần đăng nhập)
                         .requestMatchers("/api/v1/auth/**").permitAll()
                         .requestMatchers("/api/v1/public/**").permitAll()
@@ -46,12 +49,16 @@ public class SecurityConfig {
                                 "/v3/api-docs.yaml"
                         ).permitAll()
 
-                        // Cho phép GET public cho Kanji, Grammar (tra cứu không cần login)
-                        .requestMatchers(HttpMethod.GET, "/api/v1/kanjis/**").permitAll()
+                        // Cho phép truy cập Kanji, Grammar, Flashcards (lộ trình, bài tập, tra cứu, submit bài test)
+                        .requestMatchers("/api/v1/kanjis/**").permitAll()
+                        .requestMatchers("/api/v1/kanji/**").permitAll()
+                        .requestMatchers("/api/v1/flashcards/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/grammars/**").permitAll()
+                        .requestMatchers("/api/v1/grammar-lessons/**").permitAll()
                         .requestMatchers("/api/v1/tts/**").permitAll()
 
                         // Cho phép xem cấu trúc đề thi (không cần login, submit thì cần)
+                        .requestMatchers(HttpMethod.GET, "/api/v1/exams/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/placement-test/questions").permitAll()
 
                         // Cho phép xem danh sách gói học (public pricing) và webhook thanh toán & trial status
@@ -59,17 +66,19 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/subscriptions/trial-status").permitAll()
                         .requestMatchers("/api/v1/payments/webhook").permitAll()
 
-                        // Cho phép xem danh sách kịch bản Listening
-                        .requestMatchers("/api/v1/listening/**").permitAll()
-
                         // Cho phép thử nghiệm vẽ Kanji Canvas & OCR
                         .requestMatchers("/api/v1/kanjis/canvas/**").permitAll()
 
-                        // Cho phép phân tích cú pháp câu AI
+                        // Phân tích cú pháp câu AI & Dịch thuật AI
                         .requestMatchers("/api/v1/sentence-breakdown/**").permitAll()
+                        .requestMatchers("/api/v1/translate/**").permitAll()
 
-                        // Endpoints Admin Dashboard & Consoles
-                        .requestMatchers("/api/v1/admin/**").permitAll()
+                        // WebSocket phòng học Online (xác thực chặt bằng one-time ticket Redis trong MeetSignalingHandler)
+                        .requestMatchers("/ws/meet/**").permitAll()
+
+                        // Admin RAG, Reading Room, Dashboard & Consoles: bắt buộc quyền ADMIN
+                        .requestMatchers("/api/v1/ai/rag/**").hasRole("ADMIN")
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
 
                         // Tất cả endpoint còn lại yêu cầu đăng nhập
                         .anyRequest().authenticated()

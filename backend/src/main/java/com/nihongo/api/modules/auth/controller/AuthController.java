@@ -52,7 +52,10 @@ public class AuthController {
     @GetMapping("/me")
     @Operation(summary = "Lấy thông tin user hiện tại (cần JWT)")
     public ResponseEntity<ApiResponse<UserResponse>> getCurrentUser(Authentication authentication) {
-        // Lấy userId từ JWT SecurityContext (principal = userId)
+        if (authentication == null || authentication.getPrincipal() == null || !(authentication.getPrincipal() instanceof Long)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.error("Chưa đăng nhập hoặc phiên đăng nhập đã hết hạn"));
+        }
         Long userId = (Long) authentication.getPrincipal();
         UserResponse response = authService.getCurrentUser(userId);
         return ResponseEntity.ok(ApiResponse.ok(response));
@@ -76,6 +79,20 @@ public class AuthController {
         Long userId = (Long) authentication.getPrincipal();
         UserResponse response = authService.updateAvatar(userId, request.getAvatarUrl());
         return ResponseEntity.ok(ApiResponse.ok("Cập nhật ảnh đại diện thành công", response));
+    }
+
+    @PatchMapping({"/preferences", "/me/preferences"})
+    @Operation(summary = "Cập nhật tùy chọn ngôn ngữ/giao diện người dùng (cần JWT)")
+    public ResponseEntity<ApiResponse<UserResponse>> updatePreferences(
+            Authentication authentication,
+            @Valid @RequestBody UpdatePreferencesRequest request) {
+        if (authentication == null || authentication.getPrincipal() == null || !(authentication.getPrincipal() instanceof Long)) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.error("Chưa đăng nhập hoặc phiên đăng nhập đã hết hạn"));
+        }
+        Long userId = (Long) authentication.getPrincipal();
+        UserResponse response = authService.updatePreferences(userId, request);
+        return ResponseEntity.ok(ApiResponse.ok("Cập nhật tùy chọn thành công", response));
     }
 
     @PostMapping("/logout")
