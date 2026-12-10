@@ -3,6 +3,7 @@
   "modules": {
     "dashboard": "News Feed",
     "courses": "Courses",
+    "meet": "Online Classroom",
     "beginner": "Starter Course",
     "kanji": "Kanji Hub",
     "grammar": "Grammar",

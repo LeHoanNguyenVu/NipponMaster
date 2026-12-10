@@ -3,7 +3,7 @@ import {
   Users, TrendingUp, PlusCircle,
   UserPlus, Copy, Check, Sparkles,
   GraduationCap, FileText, BookOpen, Star,
-  Languages, Shapes, BookType, ShieldCheck
+  Languages, Shapes, BookType, ShieldCheck, Video
 } from 'lucide-react';
 import ExamBuilderStudio from './ExamBuilderStudio';
 import ContentCmsStudio from './teacher/ContentCmsStudio';
@@ -138,9 +138,19 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
       {/* Header */}
       <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-secondary/10 text-secondary rounded-full text-xs font-bold uppercase tracking-wider mb-2">
-            <GraduationCap size={16} />
-            Không gian Giảng viên
+          <div className="flex flex-wrap items-center gap-2 mb-2">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-secondary/10 text-secondary rounded-full text-xs font-bold uppercase tracking-wider">
+              <GraduationCap size={16} />
+              Không gian Giảng viên
+            </div>
+            <button
+              type="button"
+              onClick={() => { window.location.hash = '#/meet'; }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 bg-primary text-on-primary rounded-full text-xs font-bold cursor-pointer hover:opacity-95 shadow-xs"
+            >
+              <Video size={14} />
+              Phòng học Online
+            </button>
           </div>
           <h1 className="text-4xl font-bold text-on-surface mb-2 tracking-tight">
             Xin chào, {username || 'Giảng viên'}!

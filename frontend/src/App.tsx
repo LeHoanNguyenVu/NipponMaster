@@ -18,6 +18,7 @@ import OnboardingScreen from './screens/OnboardingScreen';
 import Pricing from './screens/Pricing';
 import BeginnerCourseHub from './screens/BeginnerCourseHub';
 import CoursesScreen from './screens/courses/CoursesScreen';
+import MeetScreen, { parseMeetRoomCodeFromHash } from './screens/meet/MeetScreen';
 
 import SenseiChat from './screens/SenseiChat';
 import FloatingSenseiButton from './components/FloatingSenseiButton';
@@ -26,10 +27,10 @@ import { useAuthStore } from './store/useAuthStore';
 import { isBeginnerGraduated } from './utils/beginnerProgressManager';
 import gsap from 'gsap';
 
-export type ScreenType = 'dashboard' | 'courses' | 'kanji' | 'grammar' | 'reading' | 'exams' | 'translation' | 'sensei' | 'pricing' | 'beginner';
+export type ScreenType = 'dashboard' | 'courses' | 'meet' | 'kanji' | 'grammar' | 'reading' | 'exams' | 'translation' | 'sensei' | 'pricing' | 'beginner';
 
 const VALID_SCREENS: ReadonlySet<string> = new Set<ScreenType>([
-  'dashboard', 'courses', 'kanji', 'grammar', 'reading', 'exams', 'translation', 'sensei', 'pricing', 'beginner',
+  'dashboard', 'courses', 'meet', 'kanji', 'grammar', 'reading', 'exams', 'translation', 'sensei', 'pricing', 'beginner',
 ]);
 
 function parseScreenFromHash(hash: string): ScreenType | null {
@@ -78,6 +79,9 @@ function AppContent() {
   const [currentScreen, setCurrentScreen] = useState<ScreenType>(() => {
     return parseScreenFromHash(window.location.hash) ?? 'dashboard';
   });
+  const [activeMeetRoomCode, setActiveMeetRoomCode] = useState<string | null>(() =>
+    parseMeetRoomCodeFromHash(window.location.hash)
+  );
   const [showAuth, setShowAuth] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [quickAsk, setQuickAsk] = useState<{ id: number; context: string; prompt?: string } | null>(null);
@@ -88,6 +92,7 @@ function AppContent() {
   // Điều hướng đồng bộ với Browser History (#/<screen>) để nút Back/Forward trên chuột & trình duyệt hoạt động mượt
   const navigateTo = (screen: ScreenType) => {
     setCurrentScreen(screen);
+    setActiveMeetRoomCode(null);
     const targetHash = `#/${screen}`;
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
@@ -153,6 +158,7 @@ function AppContent() {
       }
       setShowAuth(false);
       const parsed = parseScreenFromHash(hash);
+      setActiveMeetRoomCode(parseMeetRoomCodeFromHash(hash));
       if (parsed) {
         setCurrentScreen(parsed);
       } else if (!hash || hash === '#' || hash === '#/') {
@@ -340,6 +346,11 @@ function AppContent() {
   }
 
 
+  // Toàn màn hình Google Meet Studio khi đang ở trong 1 phòng học cụ thể (#/meet/{roomCode})
+  if (currentScreen === 'meet' && activeMeetRoomCode) {
+    return <MeetScreen />;
+  }
+
   return (
     <div className="flex h-screen overflow-hidden bg-surface font-sans">
       <Sidebar
@@ -373,6 +384,7 @@ function AppContent() {
           )}
 
           {currentScreen === 'courses' && <CoursesScreen onNavigate={navigateTo} />}
+          {currentScreen === 'meet' && <MeetScreen />}
           {!isAdmin && currentScreen === 'exams' && <Exams />}
           {!isAdmin && currentScreen === 'kanji' && <Kanji />}
           {!isAdmin && currentScreen === 'grammar' && <Grammar />}

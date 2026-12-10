@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Calendar as CalendarIcon, Repeat, Video, X } from 'lucide-react';
+import { Calendar as CalendarIcon, Loader2, Repeat, Sparkles, Video, X } from 'lucide-react';
 import { calendarApi, type CalendarEvent } from '../../api/calendarApi';
 import { courseApi, type CourseCard } from '../../api/courseApi';
+import { meetApi } from '../../api/meetApi';
 
 interface ScheduleEditorModalProps {
   defaultClassroomId?: number;
@@ -62,7 +63,25 @@ export default function ScheduleEditorModal({
   const [repeatWeeks, setRepeatWeeks] = useState(4);
 
   const [saving, setSaving] = useState(false);
+  const [creatingMeet, setCreatingMeet] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleQuickCreateMeet = async () => {
+    setCreatingMeet(true);
+    setError(null);
+    try {
+      const room = await meetApi.createRoom({
+        title: title.trim() || 'Phòng học trực tuyến',
+        classroomId: classroomId || undefined,
+        accessMode: classroomId ? 'CLASS_ONLY' : 'AUTHENTICATED',
+      });
+      setMeetingRoomCode(room.roomCode);
+    } catch (err: any) {
+      setError(err?.message || 'Không thể tạo nhanh phòng Meet');
+    } finally {
+      setCreatingMeet(false);
+    }
+  };
 
   useEffect(() => {
     if (defaultClassroomId && !editingEvent) {
@@ -291,14 +310,25 @@ export default function ScheduleEditorModal({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
-                  Mã phòng Meet nội bộ (nếu có)
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-semibold text-on-surface-variant">
+                    Mã phòng Meet nội bộ
+                  </label>
+                  <button
+                    type="button"
+                    disabled={creatingMeet}
+                    onClick={handleQuickCreateMeet}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {creatingMeet ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />}
+                    Tạo nhanh
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={meetingRoomCode}
                   onChange={(e) => setMeetingRoomCode(e.target.value)}
-                  placeholder="VD: nippon-n3-abc123"
+                  placeholder="VD: nippon-abc123"
                   className="w-full px-3 py-1.5 rounded-lg border border-outline-variant bg-surface text-xs font-mono text-on-surface"
                 />
               </div>

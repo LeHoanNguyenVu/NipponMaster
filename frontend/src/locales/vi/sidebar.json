@@ -3,6 +3,7 @@
   "modules": {
     "dashboard": "Bảng tin",
     "courses": "Khóa học",
+    "meet": "Phòng học Online",
     "beginner": "Khóa Nhập Môn",
     "kanji": "Kho Hán Tự",
     "grammar": "Ngữ Pháp",

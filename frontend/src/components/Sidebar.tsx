@@ -5,6 +5,7 @@ import {
   Shapes,
   BookOpen,
   BookMarked,
+  Video,
   Newspaper,
   Target,
   BookType,
@@ -67,6 +68,7 @@ export default function Sidebar({ currentScreen, onNavigate, isOpen, onClose }: 
   const allNavItems = [
     { id: 'dashboard', icon: LayoutDashboard },
     { id: 'courses', icon: BookMarked },
+    { id: 'meet', icon: Video },
     { id: 'beginner', icon: GraduationCap },
     { id: 'kanji', icon: Shapes },
     { id: 'grammar', icon: BookOpen },
@@ -81,9 +83,9 @@ export default function Sidebar({ currentScreen, onNavigate, isOpen, onClose }: 
   const navItems = isAdmin
     ? allNavItems.filter((item) => !['beginner', 'kanji', 'grammar', 'exams'].includes(item.id))
     : isTeacher
-      ? allNavItems.filter((item) => ['dashboard', 'courses', 'reading', 'translation', 'sensei'].includes(item.id))
+      ? allNavItems.filter((item) => ['dashboard', 'courses', 'meet', 'reading', 'translation', 'sensei'].includes(item.id))
       : isStarter
-        ? allNavItems.filter((item) => ['dashboard', 'courses', 'beginner', 'translation', 'sensei', 'pricing'].includes(item.id))
+        ? allNavItems.filter((item) => ['dashboard', 'courses', 'meet', 'beginner', 'translation', 'sensei', 'pricing'].includes(item.id))
         : allNavItems;
 
   // GSAP animation for active item transitions

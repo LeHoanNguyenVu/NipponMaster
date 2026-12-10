@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import type { ScreenType } from '../../../App';
 import { calendarApi, type CalendarEvent } from '../../../api/calendarApi';
+import { meetApi } from '../../../api/meetApi';
 import {
   courseApi,
   type CourseDetail,
@@ -126,6 +127,25 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
   const [loadingSchedules, setLoadingSchedules] = useState(false);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [scheduleEditor, setScheduleEditor] = useState<{ open: boolean; editing?: CalendarEvent | null }>({ open: false });
+  const [openingMeet, setOpeningMeet] = useState(false);
+
+  const handleCreateClassMeet = async () => {
+    if (!detail) return;
+    setOpeningMeet(true);
+    try {
+      const room = await meetApi.createRoom({
+        title: `Phòng học: ${detail.course.name}`,
+        classroomId: courseId,
+        accessMode: 'CLASS_ONLY',
+        setAsClassroomDefault: true,
+      });
+      window.location.hash = `#/meet/${room.roomCode}`;
+    } catch (err: any) {
+      showToast('error', err?.message || 'Không thể khởi tạo phòng học trực tuyến');
+    } finally {
+      setOpeningMeet(false);
+    }
+  };
 
   const loadCourseSchedules = useCallback(async () => {
     setLoadingSchedules(true);
@@ -990,6 +1010,18 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                     <Video size={15} />
                     Vào phòng học trực tuyến
                   </a>
+                )}
+
+                {canManage && !previewAsStudent && (
+                  <button
+                    type="button"
+                    disabled={openingMeet}
+                    onClick={handleCreateClassMeet}
+                    className="w-full py-2 rounded-xl border border-primary/40 bg-primary/8 text-primary hover:bg-primary/15 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {openingMeet ? <Loader2 size={14} className="animate-spin" /> : <Video size={14} />}
+                    {course.defaultMeetUrl ? 'Tạo phòng Meet mới cho lớp' : 'Mở phòng học Online'}
+                  </button>
                 )}
               </div>
             </aside>

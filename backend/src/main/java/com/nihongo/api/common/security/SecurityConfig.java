@@ -73,6 +73,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/sentence-breakdown/**").permitAll()
                         .requestMatchers("/api/v1/translate/**").permitAll()
 
+                        // WebSocket phòng học Online (xác thực chặt bằng one-time ticket Redis trong MeetSignalingHandler)
+                        .requestMatchers("/ws/meet/**").permitAll()
+
                         // Admin RAG, Reading Room, Dashboard & Consoles: bắt buộc quyền ADMIN
                         .requestMatchers("/api/v1/ai/rag/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
