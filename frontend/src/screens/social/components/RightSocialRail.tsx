@@ -17,6 +17,7 @@ import {
 import type { ScreenType } from '../../../App';
 import type { ReadingArticleCard } from '../../../api/readingApi';
 import type { ChatRoom, FriendUser, SocialAuthor } from '../../../api/socialApi';
+import MiniCalendarWidget from '../../../components/calendar/MiniCalendarWidget';
 
 interface RightSocialRailProps {
   recommendedArticle: ReadingArticleCard | null;
@@ -118,6 +119,9 @@ export default function RightSocialRail({
   return (
     <>
       <aside className="space-y-3.5 sticky top-4">
+        {/* 0. Box Lịch học (chấm đỏ khi có buổi học/lịch dạy trong ngày) */}
+        <MiniCalendarWidget compact title="Lịch học" />
+
         {/* 1. Bài báo Luyện Đọc gợi ý hôm nay */}
         {recommendedArticle && (
           <div

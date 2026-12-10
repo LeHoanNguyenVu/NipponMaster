@@ -8,6 +8,7 @@ import {
 import ExamBuilderStudio from './ExamBuilderStudio';
 import ContentCmsStudio from './teacher/ContentCmsStudio';
 import TeacherGradebookConsole from './teacher/TeacherGradebookConsole';
+import MiniCalendarWidget from '../components/calendar/MiniCalendarWidget';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -265,8 +266,11 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
               )}
             </div>
 
-            {/* Quick Content Studio Banner */}
-            <div className="col-span-1 lg:col-span-4 bg-gradient-to-br from-primary/10 via-surface-container-lowest to-surface-container-low rounded-3xl p-6 border border-primary/20 flex flex-col justify-between gap-6">
+            {/* Right Column: Live Teaching Calendar + Quick Content Studio */}
+            <div className="col-span-1 lg:col-span-4 space-y-5">
+              <MiniCalendarWidget canManage title="Lịch giảng dạy" />
+
+              <div className="bg-gradient-to-br from-primary/10 via-surface-container-lowest to-surface-container-low rounded-3xl p-6 border border-primary/20 flex flex-col justify-between gap-6">
               <div>
                 <div className="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center mb-4">
                   <Sparkles size={20} />
@@ -290,6 +294,7 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                 <Button variant="primary" className="w-full mt-2" icon={<FileText size={16} />} onClick={() => { setActiveTab('exams'); setShowExamStudio(true); }}>
                   ✍️ Studio Tạo Đề Thi JLPT
                 </Button>
+              </div>
               </div>
             </div>
           </div>

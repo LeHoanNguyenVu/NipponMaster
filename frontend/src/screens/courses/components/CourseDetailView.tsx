@@ -7,8 +7,7 @@ import {
   Calendar as CalendarIcon,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
+  Clock,
   Copy,
   Download,
   Edit3,
@@ -32,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ScreenType } from '../../../App';
+import { calendarApi, type CalendarEvent } from '../../../api/calendarApi';
 import {
   courseApi,
   type CourseDetail,
@@ -40,6 +40,8 @@ import {
   type UpsertCoursePayload,
 } from '../../../api/courseApi';
 import { useAuthStore } from '../../../store/useAuthStore';
+import MiniCalendarWidget from '../../../components/calendar/MiniCalendarWidget';
+import ScheduleEditorModal from '../../../components/calendar/ScheduleEditorModal';
 import { COVER_THEMES, formatCourseDisplayTitle } from './CoursesHub';
 import CourseItemEditorModal from './CourseItemEditorModal';
 
@@ -78,86 +80,10 @@ function getItemVisual(item: CourseItem) {
   }
 }
 
-/** Lịch tháng gọn ở cột phải (giống ảnh UTH; Phase 3 sẽ nối trực tiếp chấm đỏ sự kiện lịch dạy) */
-function StaticMonthCalendarPreview() {
-  const [cursor, setCursor] = useState(() => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1);
-  });
-
-  const today = new Date();
-  const year = cursor.getFullYear();
-  const month = cursor.getMonth();
-  const monthLabel = cursor.toLocaleDateString('vi-VN', { month: 'long', year: 'numeric' });
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const firstDayMon = (new Date(year, month, 1).getDay() + 6) % 7; // 0 = Mon .. 6 = Sun
-
-  const cells: (number | null)[] = [
-    ...Array.from({ length: firstDayMon }, () => null),
-    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
-  ];
-
-  return (
-    <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-extrabold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
-          <CalendarIcon size={14} className="text-primary" />
-          Lịch khóa học
-        </span>
-      </div>
-
-      <div className="flex items-center justify-between text-xs font-bold text-on-surface">
-        <button
-          type="button"
-          onClick={() => setCursor(new Date(year, month - 1, 1))}
-          className="p-1 rounded-lg hover:bg-surface-container cursor-pointer"
-        >
-          <ChevronLeft size={15} />
-        </button>
-        <span className="capitalize">{monthLabel}</span>
-        <button
-          type="button"
-          onClick={() => setCursor(new Date(year, month + 1, 1))}
-          className="p-1 rounded-lg hover:bg-surface-container cursor-pointer"
-        >
-          <ChevronRight size={15} />
-        </button>
-      </div>
-
-      <div className="grid grid-cols-7 gap-1 text-center text-[11px]">
-        {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((d) => (
-          <div key={d} className="font-bold text-on-surface-variant py-1">
-            {d}
-          </div>
-        ))}
-        {cells.map((day, idx) => {
-          const isToday =
-            day !== null &&
-            day === today.getDate() &&
-            month === today.getMonth() &&
-            year === today.getFullYear();
-          return (
-            <div
-              key={idx}
-              className={`h-7 flex items-center justify-center rounded-full text-xs ${
-                day === null
-                  ? ''
-                  : isToday
-                    ? 'bg-primary text-on-primary font-extrabold'
-                    : 'text-on-surface hover:bg-surface-container-low'
-              }`}
-            >
-              {day ?? ''}
-            </div>
-          );
-        })}
-      </div>
-
-      <p className="text-[11px] text-on-surface-variant border-t border-outline-variant/40 pt-2.5">
-        Lịch buổi học có chấm đỏ & link phòng học sẽ được đồng bộ trực tiếp tại đây ở Phase 3.
-      </p>
-    </div>
-  );
+/** Định dạng khung giờ ngắn cho tab Lịch học của khóa học */
+function formatEventTimeRange(startIso: string, endIso: string): string {
+  const opts: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hour12: false };
+  return `${new Date(startIso).toLocaleTimeString('vi-VN', opts)} – ${new Date(endIso).toLocaleTimeString('vi-VN', opts)}`;
 }
 
 export default function CourseDetailView({ courseId, onBack, onNavigate }: CourseDetailViewProps) {
@@ -194,6 +120,33 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
   // Participants add email
   const [addEmail, setAddEmail] = useState('');
   const [addingStudent, setAddingStudent] = useState(false);
+
+  // Course schedules (Phase 3)
+  const [courseEvents, setCourseEvents] = useState<CalendarEvent[]>([]);
+  const [loadingSchedules, setLoadingSchedules] = useState(false);
+  const [scheduleRefresh, setScheduleRefresh] = useState(0);
+  const [scheduleEditor, setScheduleEditor] = useState<{ open: boolean; editing?: CalendarEvent | null }>({ open: false });
+
+  const loadCourseSchedules = useCallback(async () => {
+    setLoadingSchedules(true);
+    try {
+      const now = new Date();
+      const from = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString();
+      const to = new Date(now.getFullYear(), now.getMonth() + 4, 0, 23, 59, 59).toISOString();
+      const list = await calendarApi.getEvents({ from, to, classroomId: courseId });
+      setCourseEvents(list);
+    } catch {
+      setCourseEvents([]);
+    } finally {
+      setLoadingSchedules(false);
+    }
+  }, [courseId]);
+
+  useEffect(() => {
+    if (activeTab === 'schedule') {
+      loadCourseSchedules();
+    }
+  }, [activeTab, loadCourseSchedules, scheduleRefresh]);
 
   const showToast = (type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -955,9 +908,15 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
               )}
             </div>
 
-            {/* RIGHT STICKY RAIL: Calendar + Progress + Teacher/JoinCode Card */}
+            {/* RIGHT STICKY RAIL: Live Calendar + Progress + Teacher/JoinCode Card */}
             <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-6">
-              <StaticMonthCalendarPreview />
+              <MiniCalendarWidget
+                classroomId={courseId}
+                canManage={canManage && !previewAsStudent}
+                title="Lịch khóa học"
+                refreshSignal={scheduleRefresh}
+                onScheduleChanged={() => setScheduleRefresh((n) => n + 1)}
+              />
 
               {/* Progress Card */}
               <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-4 space-y-3">
@@ -1048,12 +1007,144 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
         )}
 
         {activeTab === 'schedule' && (
-          <div className="p-10 rounded-2xl bg-surface-container-lowest border border-outline-variant/50 text-center space-y-2">
-            <CalendarIcon size={32} className="mx-auto text-primary/70" />
-            <h3 className="text-base font-bold text-on-surface">Lịch học của lớp</h3>
-            <p className="text-xs text-on-surface-variant max-w-md mx-auto">
-              Danh sách các buổi học trực tuyến & lịch lặp hàng tuần (đồng bộ chấm đỏ lên Social Dashboard) sẽ được mở ở Phase 3.
-            </p>
+          <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-5 md:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-outline-variant/40">
+              <div>
+                <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2">
+                  <CalendarIcon size={18} className="text-primary" />
+                  Lịch học của lớp ({courseEvents.length} buổi)
+                </h2>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  Tất cả buổi học sẽ tự động hiện chấm đỏ trên hộp Lịch ở Social Dashboard của học viên.
+                </p>
+              </div>
+              {canManage && !previewAsStudent && (
+                <button
+                  type="button"
+                  onClick={() => setScheduleEditor({ open: true, editing: null })}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer hover:opacity-95"
+                >
+                  <Plus size={14} /> Tạo lịch học mới
+                </button>
+              )}
+            </div>
+
+            {loadingSchedules ? (
+              <div className="py-12 flex justify-center">
+                <Loader2 size={22} className="animate-spin text-primary" />
+              </div>
+            ) : courseEvents.length === 0 ? (
+              <div className="py-10 text-center space-y-2">
+                <p className="text-sm font-semibold text-on-surface-variant">Chưa có buổi học nào được lên lịch.</p>
+                {canManage && !previewAsStudent && (
+                  <button
+                    type="button"
+                    onClick={() => setScheduleEditor({ open: true, editing: null })}
+                    className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer"
+                  >
+                    + Tạo buổi học đầu tiên
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {courseEvents.map((ev) => {
+                  const d = new Date(ev.startTime);
+                  const dateLabel = d.toLocaleDateString('vi-VN', {
+                    weekday: 'long',
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                  });
+                  return (
+                    <div
+                      key={ev.id}
+                      className="p-4 rounded-xl border border-outline-variant/50 bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-extrabold text-primary capitalize">{dateLabel}</span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary font-bold">
+                            <Clock size={12} /> {formatEventTimeRange(ev.startTime, ev.endTime)}
+                          </span>
+                          {ev.status === 'CANCELLED' && (
+                            <span className="px-2 py-0.5 rounded bg-error/15 text-error font-bold text-[10px]">
+                              ĐÃ HỦY
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="text-sm font-bold text-on-surface">{ev.title}</h4>
+                        {ev.description && (
+                          <p className="text-xs text-on-surface-variant">{ev.description}</p>
+                        )}
+                        <div className="text-xs text-on-surface-variant">
+                          GV: <strong className="text-on-surface">{ev.teacherName}</strong>
+                          {ev.location ? ` • ${ev.location}` : ''}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {ev.meetingRoomCode ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              window.location.hash = `#/meet/${ev.meetingRoomCode}`;
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer"
+                          >
+                            <Video size={14} /> Vào phòng Online
+                          </button>
+                        ) : ev.meetingUrl ? (
+                          <a
+                            href={ev.meetingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold"
+                          >
+                            <ExternalLink size={14} /> Mở link phòng học
+                          </a>
+                        ) : (
+                          <span className="text-xs italic text-outline px-2">Chưa gắn link</span>
+                        )}
+
+                        {canManage && !previewAsStudent && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setScheduleEditor({ open: true, editing: ev })}
+                              className="p-2 rounded-lg border border-outline-variant/60 hover:text-primary cursor-pointer"
+                              title="Chỉnh sửa buổi học"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const delSeries = ev.recurrenceGroupId
+                                  ? window.confirm('Buổi này nằm trong chuỗi lịch lặp.\nBấm OK xóa CẢ CHUỖI, hoặc Hủy để chỉ xóa buổi này?')
+                                  : false;
+                                if (!ev.recurrenceGroupId && !window.confirm(`Xóa buổi "${ev.title}"?`)) return;
+                                try {
+                                  await calendarApi.deleteSchedule(ev.id, delSeries);
+                                  setScheduleRefresh((n) => n + 1);
+                                  showToast('success', 'Đã xóa buổi học');
+                                } catch (err: any) {
+                                  showToast('error', err?.message || 'Không thể xóa buổi học');
+                                }
+                              }}
+                              className="p-2 rounded-lg border border-outline-variant/60 hover:text-error cursor-pointer"
+                              title="Xóa buổi học"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -1373,6 +1464,18 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
             </div>
           </form>
         </div>
+      )}
+
+      {scheduleEditor.open && (
+        <ScheduleEditorModal
+          defaultClassroomId={courseId}
+          editingEvent={scheduleEditor.editing}
+          onClose={() => setScheduleEditor({ open: false })}
+          onSaved={() => {
+            setScheduleRefresh((n) => n + 1);
+            showToast('success', scheduleEditor.editing ? 'Đã cập nhật buổi học' : 'Đã tạo lịch học thành công');
+          }}
+        />
       )}
     </div>
   );
