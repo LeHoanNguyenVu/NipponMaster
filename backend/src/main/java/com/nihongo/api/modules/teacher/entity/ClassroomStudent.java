@@ -29,4 +29,12 @@ public class ClassroomStudent extends BaseEntity {
     @Column(name = "joined_at", nullable = false)
     @Builder.Default
     private LocalDateTime joinedAt = LocalDateTime.now();
+
+    @Column(name = "is_starred", nullable = false)
+    @Builder.Default
+    private Boolean isStarred = false;
+
+    @Column(name = "status", nullable = false, length = 20)
+    @Builder.Default
+    private String status = "ACTIVE";
 }

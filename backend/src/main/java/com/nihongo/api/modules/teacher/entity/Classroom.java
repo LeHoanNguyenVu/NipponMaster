@@ -44,4 +44,25 @@ public class Classroom extends BaseEntity {
     @Column(name = "is_active")
     @Builder.Default
     private Boolean isActive = true;
+
+    @Column(name = "course_code", length = 40)
+    private String courseCode;
+
+    @Column(name = "semester", length = 40)
+    private String semester;
+
+    @Column(name = "cover_theme", length = 40)
+    @Builder.Default
+    private String coverTheme = "emerald";
+
+    @Column(name = "enrollment_mode", length = 20)
+    @Builder.Default
+    private String enrollmentMode = "PUBLIC";
+
+    @Column(name = "status", length = 20)
+    @Builder.Default
+    private String status = "PUBLISHED";
+
+    @Column(name = "default_meet_url", length = 500)
+    private String defaultMeetUrl;
 }
