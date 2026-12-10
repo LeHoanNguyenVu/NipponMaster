@@ -35,6 +35,7 @@
     { "name": "reading.retention.days", "type": "java.lang.Integer", "description": "Number of days to retain reading articles." },
     { "name": "reading.retention.cleanup-enabled", "type": "java.lang.Boolean", "description": "Enable scheduled cleanup of expired reading articles." },
     { "name": "social.media.bucket", "type": "java.lang.String", "description": "Supabase Storage bucket for Social images." },
-    { "name": "social.video.bucket", "type": "java.lang.String", "description": "Supabase Storage bucket for Social short videos." }
+    { "name": "social.video.bucket", "type": "java.lang.String", "description": "Supabase Storage bucket for Social short videos." },
+    { "name": "teacher.materials.bucket", "type": "java.lang.String", "description": "Supabase Storage bucket for Teacher LMS course materials and student submissions." }
   ]
 }
