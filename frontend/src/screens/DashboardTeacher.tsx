@@ -250,9 +250,14 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                             {copiedCode === c.joinCode ? <Check size={14} className="text-secondary" /> : <Copy size={14} />}
                           </button>
                         </div>
-                        <Button variant="ghost" size="sm" onClick={() => { setSelectedClassId(c.id); setActiveTab('classes'); }}>
-                          Chi tiết
-                        </Button>
+                        <div className="flex items-center gap-1.5">
+                          <Button variant="ghost" size="sm" onClick={() => { setSelectedClassId(c.id); setActiveTab('classes'); }}>
+                            Học viên
+                          </Button>
+                          <Button variant="primary" size="sm" onClick={() => { window.location.hash = `#/courses/${c.id}`; }}>
+                            Mở khóa học →
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   ))}

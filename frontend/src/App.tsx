@@ -17,6 +17,7 @@ import Translation from './screens/Translation';
 import OnboardingScreen from './screens/OnboardingScreen';
 import Pricing from './screens/Pricing';
 import BeginnerCourseHub from './screens/BeginnerCourseHub';
+import CoursesScreen from './screens/courses/CoursesScreen';
 
 import SenseiChat from './screens/SenseiChat';
 import FloatingSenseiButton from './components/FloatingSenseiButton';
@@ -25,10 +26,10 @@ import { useAuthStore } from './store/useAuthStore';
 import { isBeginnerGraduated } from './utils/beginnerProgressManager';
 import gsap from 'gsap';
 
-export type ScreenType = 'dashboard' | 'kanji' | 'grammar' | 'reading' | 'exams' | 'translation' | 'sensei' | 'pricing' | 'beginner';
+export type ScreenType = 'dashboard' | 'courses' | 'kanji' | 'grammar' | 'reading' | 'exams' | 'translation' | 'sensei' | 'pricing' | 'beginner';
 
 const VALID_SCREENS: ReadonlySet<string> = new Set<ScreenType>([
-  'dashboard', 'kanji', 'grammar', 'reading', 'exams', 'translation', 'sensei', 'pricing', 'beginner',
+  'dashboard', 'courses', 'kanji', 'grammar', 'reading', 'exams', 'translation', 'sensei', 'pricing', 'beginner',
 ]);
 
 function parseScreenFromHash(hash: string): ScreenType | null {
@@ -98,7 +99,7 @@ function AppContent() {
   const isAdmin = normalizedRole === 'admin' || normalizedRole === 'system';
   const isStaff = isAdmin || normalizedRole === 'teacher';
   const rawLevel = (user?.jlptLevel || localStorage.getItem('nippon_user_level') || 'STARTER').toUpperCase();
-  const isStarter = !isStaff && rawLevel === 'STARTER' && !isBeginnerGraduated();
+  const isStarter = !isStaff && rawLevel === 'STARTER' && !isGraduated;
 
   // Route guard: Ẩn các module học viên (Kho Hán tự, Ngữ pháp, Đề JLPT, Nhập môn) khỏi Admin;
   // đồng thời chặn học viên Nhập Môn nhảy vào module N5 đang khóa.
@@ -371,6 +372,7 @@ function AppContent() {
             />
           )}
 
+          {currentScreen === 'courses' && <CoursesScreen onNavigate={navigateTo} />}
           {!isAdmin && currentScreen === 'exams' && <Exams />}
           {!isAdmin && currentScreen === 'kanji' && <Kanji />}
           {!isAdmin && currentScreen === 'grammar' && <Grammar />}

@@ -1,0 +1,1379 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
+  BookOpen,
+  Calendar as CalendarIcon,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Edit3,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  FileText,
+  GraduationCap,
+  Link2,
+  Loader2,
+  Megaphone,
+  Music,
+  Pencil,
+  Plus,
+  Settings,
+  Trash2,
+  UserPlus,
+  Users,
+  Video,
+  X,
+} from 'lucide-react';
+import type { ScreenType } from '../../../App';
+import {
+  courseApi,
+  type CourseDetail,
+  type CourseItem,
+  type CourseSection,
+  type UpsertCoursePayload,
+} from '../../../api/courseApi';
+import { useAuthStore } from '../../../store/useAuthStore';
+import { COVER_THEMES, formatCourseDisplayTitle } from './CoursesHub';
+import CourseItemEditorModal from './CourseItemEditorModal';
+
+interface CourseDetailViewProps {
+  courseId: number;
+  onBack: () => void;
+  onNavigate: (screen: ScreenType) => void;
+}
+
+type DetailTab = 'course' | 'grades' | 'schedule' | 'participants';
+
+function getItemVisual(item: CourseItem) {
+  switch (item.itemType) {
+    case 'ANNOUNCEMENT':
+      return { icon: Megaphone, badge: 'THÔNG BÁO', bg: 'bg-sky-500/12 text-sky-700 border-sky-500/25' };
+    case 'FILE': {
+      const ext = (item.fileExt || 'FILE').toUpperCase();
+      if (ext === 'XLSX') {
+        return { icon: FileSpreadsheet, badge: ext, bg: 'bg-emerald-500/12 text-emerald-700 border-emerald-500/25' };
+      }
+      if (['MP3', 'WAV', 'M4A', 'WEBM'].includes(ext)) {
+        return { icon: Music, badge: ext, bg: 'bg-violet-500/12 text-violet-700 border-violet-500/25' };
+      }
+      return { icon: FileText, badge: ext, bg: 'bg-rose-500/12 text-rose-700 border-rose-500/25' };
+    }
+    case 'MEET_LINK':
+      return { icon: Video, badge: 'PHÒNG HỌC', bg: 'bg-primary/12 text-primary border-primary/25' };
+    case 'SYSTEM_RESOURCE':
+      return {
+        icon: BookOpen,
+        badge: item.linkedEntityType || 'HỌC LIỆU',
+        bg: 'bg-amber-500/12 text-amber-800 border-amber-500/25',
+      };
+    default:
+      return { icon: Link2, badge: 'LINK', bg: 'bg-indigo-500/12 text-indigo-700 border-indigo-500/25' };
+  }
+}
+
+/** Lịch tháng gọn ở cột phải (giống ảnh UTH; Phase 3 sẽ nối trực tiếp chấm đỏ sự kiện lịch dạy) */
+function StaticMonthCalendarPreview() {
+  const [cursor, setCursor] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+
+  const today = new Date();
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const monthLabel = cursor.toLocaleDateString('vi-VN', { month: 'long', year: 'numeric' });
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const firstDayMon = (new Date(year, month, 1).getDay() + 6) % 7; // 0 = Mon .. 6 = Sun
+
+  const cells: (number | null)[] = [
+    ...Array.from({ length: firstDayMon }, () => null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+
+  return (
+    <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-extrabold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
+          <CalendarIcon size={14} className="text-primary" />
+          Lịch khóa học
+        </span>
+      </div>
+
+      <div className="flex items-center justify-between text-xs font-bold text-on-surface">
+        <button
+          type="button"
+          onClick={() => setCursor(new Date(year, month - 1, 1))}
+          className="p-1 rounded-lg hover:bg-surface-container cursor-pointer"
+        >
+          <ChevronLeft size={15} />
+        </button>
+        <span className="capitalize">{monthLabel}</span>
+        <button
+          type="button"
+          onClick={() => setCursor(new Date(year, month + 1, 1))}
+          className="p-1 rounded-lg hover:bg-surface-container cursor-pointer"
+        >
+          <ChevronRight size={15} />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 text-center text-[11px]">
+        {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((d) => (
+          <div key={d} className="font-bold text-on-surface-variant py-1">
+            {d}
+          </div>
+        ))}
+        {cells.map((day, idx) => {
+          const isToday =
+            day !== null &&
+            day === today.getDate() &&
+            month === today.getMonth() &&
+            year === today.getFullYear();
+          return (
+            <div
+              key={idx}
+              className={`h-7 flex items-center justify-center rounded-full text-xs ${
+                day === null
+                  ? ''
+                  : isToday
+                    ? 'bg-primary text-on-primary font-extrabold'
+                    : 'text-on-surface hover:bg-surface-container-low'
+              }`}
+            >
+              {day ?? ''}
+            </div>
+          );
+        })}
+      </div>
+
+      <p className="text-[11px] text-on-surface-variant border-t border-outline-variant/40 pt-2.5">
+        Lịch buổi học có chấm đỏ & link phòng học sẽ được đồng bộ trực tiếp tại đây ở Phase 3.
+      </p>
+    </div>
+  );
+}
+
+export default function CourseDetailView({ courseId, onBack, onNavigate }: CourseDetailViewProps) {
+  const { user } = useAuthStore();
+  const role = (user?.role || '').toLowerCase();
+  const isAdmin = role === 'admin' || role === 'system';
+
+  const [detail, setDetail] = useState<CourseDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<DetailTab>('course');
+  const [editMode, setEditMode] = useState(false);
+  const [previewAsStudent, setPreviewAsStudent] = useState(false);
+  const [collapsedIds, setCollapsedIds] = useState<Set<number>>(new Set());
+  const [togglingItemId, setTogglingItemId] = useState<number | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Section modal
+  const [sectionModal, setSectionModal] = useState<{ open: boolean; editing?: CourseSection | null }>({ open: false });
+  const [sectionTitle, setSectionTitle] = useState('');
+  const [sectionSummary, setSectionSummary] = useState('');
+  const [sectionVisible, setSectionVisible] = useState(true);
+  const [savingSection, setSavingSection] = useState(false);
+
+  // Item modal
+  const [itemModal, setItemModal] = useState<{ open: boolean; sectionId: number; editing?: CourseItem | null } | null>(null);
+
+  // Edit course settings modal
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsForm, setSettingsForm] = useState<UpsertCoursePayload | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  // Participants add email
+  const [addEmail, setAddEmail] = useState('');
+  const [addingStudent, setAddingStudent] = useState(false);
+
+  const showToast = (type: 'success' | 'error', text: string) => {
+    setToast({ type, text });
+    window.setTimeout(() => setToast(null), 4000);
+  };
+
+  const loadDetail = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await courseApi.getCourseDetail(courseId, previewAsStudent);
+      setDetail(data);
+    } catch (err: any) {
+      setError(err?.message || 'Không thể tải chi tiết khóa học');
+    } finally {
+      setLoading(false);
+    }
+  }, [courseId, previewAsStudent]);
+
+  useEffect(() => {
+    loadDetail();
+  }, [loadDetail]);
+
+  const canManage = Boolean(detail && (detail.course.isOwner || isAdmin));
+  const effectiveEditMode = canManage && editMode && !previewAsStudent;
+
+  const allCollapsed = useMemo(() => {
+    if (!detail || detail.sections.length === 0) return false;
+    return detail.sections.every((s) => collapsedIds.has(s.id));
+  }, [detail, collapsedIds]);
+
+  const toggleCollapseAll = () => {
+    if (!detail) return;
+    if (allCollapsed) {
+      setCollapsedIds(new Set());
+    } else {
+      setCollapsedIds(new Set(detail.sections.map((s) => s.id)));
+    }
+  };
+
+  const toggleSectionCollapse = (sectionId: number) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(sectionId)) next.delete(sectionId);
+      else next.add(sectionId);
+      return next;
+    });
+  };
+
+  const handleToggleDone = async (item: CourseItem) => {
+    setTogglingItemId(item.id);
+    const nextCompleted = !item.completed;
+    try {
+      await courseApi.toggleItemCompletion(item.id, nextCompleted);
+      setDetail((prev) => {
+        if (!prev) return prev;
+        const delta = nextCompleted ? 1 : -1;
+        const nextCompletedCount = Math.max(0, prev.course.completedItems + delta);
+        const total = prev.course.totalItems;
+        return {
+          ...prev,
+          course: {
+            ...prev.course,
+            completedItems: nextCompletedCount,
+            progressPercent: total > 0 ? Math.round((nextCompletedCount * 100) / total) : 0,
+          },
+          sections: prev.sections.map((s) => ({
+            ...s,
+            items: s.items.map((it) => (it.id === item.id ? { ...it, completed: nextCompleted } : it)),
+          })),
+        };
+      });
+    } catch (err: any) {
+      showToast('error', err?.message || 'Không thể cập nhật tiến độ mục này');
+    } finally {
+      setTogglingItemId(null);
+    }
+  };
+
+  const openSectionModal = (editing?: CourseSection | null) => {
+    setSectionTitle(editing?.title || '');
+    setSectionSummary(editing?.summary || '');
+    setSectionVisible(editing ? editing.visible : true);
+    setSectionModal({ open: true, editing });
+  };
+
+  const handleSaveSection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sectionTitle.trim()) return;
+    setSavingSection(true);
+    try {
+      if (sectionModal.editing) {
+        await courseApi.updateSection(sectionModal.editing.id, {
+          title: sectionTitle.trim(),
+          summary: sectionSummary.trim() || undefined,
+          visible: sectionVisible,
+        });
+        showToast('success', 'Đã cập nhật chương học');
+      } else {
+        await courseApi.createSection(courseId, {
+          title: sectionTitle.trim(),
+          summary: sectionSummary.trim() || undefined,
+          visible: sectionVisible,
+        });
+        showToast('success', 'Đã thêm chương mới');
+      }
+      setSectionModal({ open: false });
+      loadDetail();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Lỗi lưu chương học');
+    } finally {
+      setSavingSection(false);
+    }
+  };
+
+  const handleDeleteSection = async (section: CourseSection) => {
+    if (!window.confirm(`Xóa chương "${section.title}" cùng toàn bộ học liệu bên trong?`)) return;
+    try {
+      await courseApi.deleteSection(section.id);
+      showToast('success', 'Đã xóa chương học');
+      loadDetail();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Không thể xóa chương học');
+    }
+  };
+
+  const handleMoveSection = async (index: number, delta: -1 | 1) => {
+    if (!detail) return;
+    const target = index + delta;
+    if (target < 0 || target >= detail.sections.length) return;
+    const ordered = [...detail.sections];
+    const [moved] = ordered.splice(index, 1);
+    ordered.splice(target, 0, moved);
+    setDetail({ ...detail, sections: ordered });
+    try {
+      await courseApi.reorderSections(courseId, ordered.map((s) => s.id));
+    } catch {
+      loadDetail();
+    }
+  };
+
+  const handleDeleteItem = async (item: CourseItem) => {
+    if (!window.confirm(`Xóa học liệu "${item.title}"?`)) return;
+    try {
+      await courseApi.deleteItem(item.id);
+      showToast('success', 'Đã xóa học liệu');
+      loadDetail();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Không thể xóa học liệu');
+    }
+  };
+
+  const handleMoveItem = async (section: CourseSection, index: number, delta: -1 | 1) => {
+    if (!detail) return;
+    const target = index + delta;
+    if (target < 0 || target >= section.items.length) return;
+    const ordered = [...section.items];
+    const [moved] = ordered.splice(index, 1);
+    ordered.splice(target, 0, moved);
+    setDetail({
+      ...detail,
+      sections: detail.sections.map((s) => (s.id === section.id ? { ...s, items: ordered } : s)),
+    });
+    try {
+      await courseApi.reorderItems(section.id, ordered.map((it) => it.id));
+    } catch {
+      loadDetail();
+    }
+  };
+
+  const openCourseSettings = () => {
+    if (!detail) return;
+    const c = detail.course;
+    setSettingsForm({
+      name: c.name,
+      description: c.description || '',
+      courseCode: c.courseCode || '',
+      semester: c.semester || '',
+      jlptLevel: c.jlptLevel,
+      coverTheme: c.coverTheme,
+      enrollmentMode: c.enrollmentMode,
+      status: c.status,
+      maxStudents: c.maxStudents,
+      defaultMeetUrl: c.defaultMeetUrl || '',
+    });
+    setShowSettingsModal(true);
+  };
+
+  const handleSaveCourseSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settingsForm || !settingsForm.name.trim()) return;
+    setSavingSettings(true);
+    try {
+      await courseApi.updateCourse(courseId, {
+        ...settingsForm,
+        name: settingsForm.name.trim(),
+        description: settingsForm.description?.trim() || undefined,
+        courseCode: settingsForm.courseCode?.trim() || undefined,
+        semester: settingsForm.semester?.trim() || undefined,
+        defaultMeetUrl: settingsForm.defaultMeetUrl?.trim() || undefined,
+      });
+      setShowSettingsModal(false);
+      showToast('success', 'Đã cập nhật thông tin khóa học');
+      loadDetail();
+    } catch (err: any) {
+      showToast('error', err?.message || 'Không thể cập nhật khóa học');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleAddParticipant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addEmail.trim()) return;
+    setAddingStudent(true);
+    try {
+      const updated = await courseApi.addParticipant(courseId, addEmail.trim());
+      setDetail((prev) => (prev ? { ...prev, participants: updated, course: { ...prev.course, studentCount: updated.length } } : prev));
+      setAddEmail('');
+      showToast('success', 'Đã thêm học viên vào lớp');
+    } catch (err: any) {
+      showToast('error', err?.message || 'Không tìm thấy email học viên hoặc lớp đã đủ sĩ số');
+    } finally {
+      setAddingStudent(false);
+    }
+  };
+
+  const handleRemoveParticipant = async (studentId: number, fullName: string) => {
+    if (!window.confirm(`Xóa học viên "${fullName}" khỏi lớp?`)) return;
+    try {
+      await courseApi.removeParticipant(courseId, studentId);
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              participants: prev.participants.filter((p) => p.studentId !== studentId),
+              course: { ...prev.course, studentCount: Math.max(0, prev.course.studentCount - 1) },
+            }
+          : prev
+      );
+      showToast('success', `Đã xóa ${fullName} khỏi lớp`);
+    } catch (err: any) {
+      showToast('error', err?.message || 'Không thể xóa học viên');
+    }
+  };
+
+  const handleOpenSystemResource = (item: CourseItem) => {
+    if (item.externalUrl && item.externalUrl.startsWith('#/')) {
+      window.location.hash = item.externalUrl;
+      return;
+    }
+    const type = (item.linkedEntityType || '').toUpperCase();
+    if (type === 'READING') onNavigate('reading');
+    else if (type === 'EXAM') onNavigate('exams');
+    else if (type === 'GRAMMAR') onNavigate('grammar');
+    else if (type === 'KANJI') onNavigate('kanji');
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 text-on-surface-variant text-xs">
+        <Loader2 size={26} className="animate-spin text-primary" />
+        <span>Đang tải nội dung khóa học...</span>
+      </div>
+    );
+  }
+
+  if (error || !detail) {
+    return (
+      <div className="max-w-xl mx-auto my-14 p-6 rounded-2xl bg-surface-container-lowest border border-outline-variant/60 text-center space-y-4">
+        <p className="text-sm font-bold text-error">{error || 'Không tìm thấy khóa học'}</p>
+        <button
+          type="button"
+          onClick={onBack}
+          className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer"
+        >
+          ← Quay lại danh sách khóa học
+        </button>
+      </div>
+    );
+  }
+
+  const { course, sections, participants } = detail;
+
+  return (
+    <div className="min-h-full bg-surface font-sans">
+      {/* Preview as Student Banner */}
+      {canManage && previewAsStudent && (
+        <div className="bg-amber-500 text-slate-950 px-4 py-2 text-xs font-bold flex items-center justify-center gap-3">
+          <Eye size={15} />
+          <span>Bạn đang ở chế độ Xem thử như Học viên (các chương/học liệu ẩn đã được giấu).</span>
+          <button
+            type="button"
+            onClick={() => setPreviewAsStudent(false)}
+            className="px-2.5 py-1 rounded-lg bg-slate-950 text-white text-[11px] font-bold cursor-pointer"
+          >
+            Thoát chế độ xem thử
+          </button>
+        </div>
+      )}
+
+      {/* Breadcrumb & Course Header (UTH Elearning inspired) */}
+      <div className="bg-surface-container-lowest border-b border-outline-variant/50">
+        <div className="max-w-[1160px] mx-auto px-4 md:px-8 pt-5 pb-0 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-on-surface-variant hover:text-primary cursor-pointer"
+            >
+              <ArrowLeft size={14} />
+              Khóa học của tôi
+              <span className="text-outline">/</span>
+              <span className="text-on-surface font-bold truncate max-w-[300px] sm:max-w-[500px]">
+                {course.courseCode || course.name}
+              </span>
+            </button>
+
+            {/* Teacher Controls */}
+            {canManage && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewAsStudent((v) => !v);
+                    setEditMode(false);
+                    setActiveTab('course');
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                    previewAsStudent
+                      ? 'bg-amber-500/15 border-amber-500 text-amber-800'
+                      : 'bg-surface border-outline-variant/70 text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  <Eye size={14} />
+                  {previewAsStudent ? 'Đang xem như HV' : 'Xem như học viên'}
+                </button>
+
+                {!previewAsStudent && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMode((v) => !v);
+                        setActiveTab('course');
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                        editMode
+                          ? 'bg-primary text-on-primary shadow-xs'
+                          : 'bg-primary/10 text-primary border border-primary/30 hover:bg-primary/15'
+                      }`}
+                    >
+                      <Edit3 size={14} />
+                      {editMode ? 'Đang bật Chỉnh sửa' : 'Chế độ chỉnh sửa'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={openCourseSettings}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-outline-variant/70 bg-surface text-xs font-bold text-on-surface-variant hover:text-on-surface cursor-pointer"
+                    >
+                      <Settings size={14} />
+                      Cài đặt
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary text-[11px] font-extrabold">
+                {course.jlptLevel}
+              </span>
+              {course.status === 'DRAFT' && (
+                <span className="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-800 text-[11px] font-extrabold">
+                  Bản nháp (Chưa công bố)
+                </span>
+              )}
+              <span className="text-xs text-on-surface-variant">
+                GV: <strong className="text-on-surface">{course.teacherName}</strong>
+              </span>
+            </div>
+            <h1 className="text-xl md:text-2xl font-extrabold text-on-surface font-serif tracking-tight">
+              {formatCourseDisplayTitle(course)}
+            </h1>
+          </div>
+
+          {/* UTH-style bottom-border tabs */}
+          <div className="flex items-center gap-6 overflow-x-auto pt-1">
+            {[
+              { id: 'course', label: 'Khóa học (Course)' },
+              { id: 'grades', label: 'Bảng điểm (Grades)' },
+              { id: 'schedule', label: 'Lịch học (Schedule)' },
+              ...(canManage && !previewAsStudent
+                ? [{ id: 'participants', label: `Học viên (${participants.length})` }]
+                : []),
+            ].map((t) => {
+              const active = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id as DetailTab)}
+                  className={`pb-3 text-xs md:text-sm font-bold whitespace-nowrap border-b-2 transition-colors cursor-pointer ${
+                    active
+                      ? 'border-primary text-primary'
+                      : 'border-transparent text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Main 2-Column Body */}
+      <div className="max-w-[1160px] mx-auto px-4 md:px-8 py-6">
+        {toast && (
+          <div
+            className={`mb-4 px-4 py-3 rounded-xl border text-xs font-semibold flex items-center justify-between ${
+              toast.type === 'success'
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700'
+                : 'bg-error-container/30 border-error/40 text-error'
+            }`}
+          >
+            <span>{toast.text}</span>
+            <button type="button" onClick={() => setToast(null)} className="cursor-pointer">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'course' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* LEFT: Course Sections & Items */}
+            <div className="lg:col-span-8 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-semibold text-on-surface-variant">
+                  {sections.length} chương / phần học • {course.totalItems} học liệu
+                </div>
+                <div className="flex items-center gap-2">
+                  {effectiveEditMode && (
+                    <button
+                      type="button"
+                      onClick={() => openSectionModal(null)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer hover:opacity-95"
+                    >
+                      <Plus size={14} />
+                      Thêm chương mới
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={toggleCollapseAll}
+                    className="text-xs font-bold text-primary hover:underline cursor-pointer"
+                  >
+                    {allCollapsed ? 'Mở rộng tất cả' : 'Thu gọn tất cả'}
+                  </button>
+                </div>
+              </div>
+
+              {sections.length === 0 ? (
+                <div className="p-10 rounded-2xl bg-surface-container-lowest border border-dashed border-outline-variant text-center space-y-3">
+                  <p className="text-sm font-semibold text-on-surface-variant">
+                    Khóa học chưa có chương học nào.
+                  </p>
+                  {canManage && !previewAsStudent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditMode(true);
+                        openSectionModal(null);
+                      }}
+                      className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer"
+                    >
+                      + Thêm chương đầu tiên
+                    </button>
+                  )}
+                </div>
+              ) : (
+                sections.map((section, secIdx) => {
+                  const collapsed = collapsedIds.has(section.id);
+                  return (
+                    <div
+                      key={section.id}
+                      className={`rounded-2xl bg-surface-container-lowest border shadow-xs overflow-hidden ${
+                        section.visible ? 'border-outline-variant/50' : 'border-amber-400/60 opacity-80'
+                      }`}
+                    >
+                      {/* Section Header */}
+                      <div className="px-5 py-3.5 bg-surface-container-low/50 border-b border-outline-variant/40 flex items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleSectionCollapse(section.id)}
+                          className="flex items-center gap-2 text-left min-w-0 flex-1 cursor-pointer"
+                        >
+                          <ChevronDown
+                            size={17}
+                            className={`text-primary shrink-0 transition-transform ${collapsed ? '-rotate-90' : ''}`}
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <h2 className="text-sm md:text-base font-extrabold text-on-surface truncate">
+                                {section.title}
+                              </h2>
+                              {!section.visible && (
+                                <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-800 text-[10px] font-bold">
+                                  Đang ẩn
+                                </span>
+                              )}
+                            </div>
+                            {section.summary && !collapsed && (
+                              <p className="text-xs text-on-surface-variant mt-0.5">{section.summary}</p>
+                            )}
+                          </div>
+                        </button>
+
+                        {effectiveEditMode && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={secIdx === 0}
+                              onClick={() => handleMoveSection(secIdx, -1)}
+                              title="Đưa lên trên"
+                              className="p-1.5 rounded-lg hover:bg-surface-container text-on-surface-variant disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowUp size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={secIdx === sections.length - 1}
+                              onClick={() => handleMoveSection(secIdx, 1)}
+                              title="Đưa xuống dưới"
+                              className="p-1.5 rounded-lg hover:bg-surface-container text-on-surface-variant disabled:opacity-30 cursor-pointer"
+                            >
+                              <ArrowDown size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openSectionModal(section)}
+                              title="Sửa chương"
+                              className="p-1.5 rounded-lg hover:bg-surface-container text-on-surface-variant hover:text-primary cursor-pointer"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSection(section)}
+                              title="Xóa chương"
+                              className="p-1.5 rounded-lg hover:bg-error/10 text-on-surface-variant hover:text-error cursor-pointer"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Section Items */}
+                      {!collapsed && (
+                        <div className="p-4 space-y-3">
+                          {section.items.length === 0 ? (
+                            <p className="text-xs text-outline italic px-1 py-2">
+                              Chưa có học liệu nào trong chương này.
+                            </p>
+                          ) : (
+                            section.items.map((item, itemIdx) => {
+                              const vis = getItemVisual(item);
+                              const Icon = vis.icon;
+                              return (
+                                <div
+                                  key={item.id}
+                                  className={`p-4 rounded-xl border transition-colors ${
+                                    item.visible
+                                      ? 'border-outline-variant/50 bg-surface hover:border-primary/35'
+                                      : 'border-amber-400/50 bg-amber-50/40 opacity-75'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                                      <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${vis.bg}`}>
+                                        <Icon size={17} />
+                                      </div>
+
+                                      <div className="min-w-0 flex-1 space-y-1.5">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                          {item.itemType === 'FILE' && item.fileUrl ? (
+                                            <a
+                                              href={item.fileUrl}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="text-sm font-bold text-on-surface hover:text-primary hover:underline"
+                                            >
+                                              {item.title}
+                                            </a>
+                                          ) : (item.itemType === 'LINK' || item.itemType === 'MEET_LINK') && item.externalUrl ? (
+                                            item.externalUrl.startsWith('#/') ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  window.location.hash = item.externalUrl!;
+                                                }}
+                                                className="text-sm font-bold text-primary hover:underline text-left cursor-pointer"
+                                              >
+                                                {item.title}
+                                              </button>
+                                            ) : (
+                                              <a
+                                                href={item.externalUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="text-sm font-bold text-primary hover:underline inline-flex items-center gap-1"
+                                              >
+                                                {item.title}
+                                                <ExternalLink size={13} />
+                                              </a>
+                                            )
+                                          ) : item.itemType === 'SYSTEM_RESOURCE' ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleOpenSystemResource(item)}
+                                              className="text-sm font-bold text-primary hover:underline text-left cursor-pointer"
+                                            >
+                                              {item.title}
+                                            </button>
+                                          ) : (
+                                            <span className="text-sm font-bold text-on-surface">{item.title}</span>
+                                          )}
+
+                                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold border ${vis.bg}`}>
+                                            {vis.badge}
+                                          </span>
+
+                                          {!item.visible && (
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800">
+                                              <EyeOff size={11} /> Ẩn với HV
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        {item.content && (
+                                          <p className="text-xs text-on-surface-variant whitespace-pre-line leading-relaxed">
+                                            {item.content}
+                                          </p>
+                                        )}
+
+                                        {/* Action links under item */}
+                                        <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                                          {item.itemType === 'FILE' && item.fileUrl && (
+                                            <a
+                                              href={item.fileUrl}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline"
+                                            >
+                                              <Download size={13} />
+                                              Mở / Tải tệp ({item.fileName || item.fileExt || 'File'})
+                                            </a>
+                                          )}
+
+                                          {item.itemType === 'SYSTEM_RESOURCE' && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleOpenSystemResource(item)}
+                                              className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline cursor-pointer"
+                                            >
+                                              Mở học ngay →
+                                            </button>
+                                          )}
+
+                                          {(item.itemType === 'LINK' || item.itemType === 'MEET_LINK') && item.externalUrl && (
+                                            <span className="text-[11px] text-outline truncate max-w-md">
+                                              {item.externalUrl}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    {/* Right side: Mark as done button OR Edit controls */}
+                                    <div className="shrink-0 flex items-center gap-1.5">
+                                      {effectiveEditMode ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            disabled={itemIdx === 0}
+                                            onClick={() => handleMoveItem(section, itemIdx, -1)}
+                                            className="p-1.5 rounded-lg hover:bg-surface-container text-on-surface-variant disabled:opacity-30 cursor-pointer"
+                                            title="Lên"
+                                          >
+                                            <ArrowUp size={13} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={itemIdx === section.items.length - 1}
+                                            onClick={() => handleMoveItem(section, itemIdx, 1)}
+                                            className="p-1.5 rounded-lg hover:bg-surface-container text-on-surface-variant disabled:opacity-30 cursor-pointer"
+                                            title="Xuống"
+                                          >
+                                            <ArrowDown size={13} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setItemModal({ open: true, sectionId: section.id, editing: item })}
+                                            className="p-1.5 rounded-lg hover:bg-surface-container text-on-surface-variant hover:text-primary cursor-pointer"
+                                            title="Chỉnh sửa"
+                                          >
+                                            <Pencil size={13} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDeleteItem(item)}
+                                            className="p-1.5 rounded-lg hover:bg-error/10 text-on-surface-variant hover:text-error cursor-pointer"
+                                            title="Xóa"
+                                          >
+                                            <Trash2 size={13} />
+                                          </button>
+                                        </>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          disabled={togglingItemId === item.id}
+                                          onClick={() => handleToggleDone(item)}
+                                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-all cursor-pointer ${
+                                            item.completed
+                                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                                              : 'bg-surface-container-lowest border-outline-variant text-on-surface-variant hover:border-primary hover:text-primary'
+                                          }`}
+                                        >
+                                          {item.completed && <Check size={13} />}
+                                          {item.completed ? 'Done' : 'Mark as done'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+
+                          {effectiveEditMode && (
+                            <button
+                              type="button"
+                              onClick={() => setItemModal({ open: true, sectionId: section.id, editing: null })}
+                              className="w-full py-2.5 rounded-xl border border-dashed border-primary/50 text-primary hover:bg-primary/5 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Plus size={14} />
+                              Thêm học liệu / hoạt động vào "{section.title}"
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* RIGHT STICKY RAIL: Calendar + Progress + Teacher/JoinCode Card */}
+            <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-6">
+              <StaticMonthCalendarPreview />
+
+              {/* Progress Card */}
+              <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-4 space-y-3">
+                <div className="flex items-center justify-between text-xs font-bold text-on-surface">
+                  <span>Tiến độ hoàn thành</span>
+                  <span className="text-primary">{course.progressPercent}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-surface-container-high overflow-hidden">
+                  <div
+                    className="h-full bg-secondary rounded-full transition-all duration-300"
+                    style={{ width: `${course.progressPercent}%` }}
+                  />
+                </div>
+                <p className="text-xs text-on-surface-variant">
+                  Đã đánh dấu xong <strong>{course.completedItems}/{course.totalItems}</strong> học liệu.
+                </p>
+              </div>
+
+              {/* Instructor & Class Access Info */}
+              <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-4 space-y-3">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-on-surface-variant">
+                  Thông tin lớp học
+                </h3>
+                <div className="space-y-1.5 text-xs text-on-surface-variant">
+                  <div className="flex justify-between gap-2">
+                    <span>Giảng viên:</span>
+                    <strong className="text-on-surface">{course.teacherName}</strong>
+                  </div>
+                  {course.teacherEmail && (
+                    <div className="flex justify-between gap-2">
+                      <span>Email:</span>
+                      <span className="font-mono text-[11px] truncate">{course.teacherEmail}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2">
+                    <span>Sĩ số:</span>
+                    <strong className="text-on-surface">
+                      {course.studentCount}/{course.maxStudents} học viên
+                    </strong>
+                  </div>
+                </div>
+
+                {course.joinCode && (
+                  <div className="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/40 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[10px] uppercase font-bold text-outline">Mã tham gia lớp</div>
+                      <div className="text-xs font-mono font-extrabold text-primary">{course.joinCode}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(course.joinCode!);
+                        setCopiedCode(true);
+                        window.setTimeout(() => setCopiedCode(false), 1800);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant text-xs font-bold text-on-surface hover:text-primary cursor-pointer inline-flex items-center gap-1"
+                    >
+                      {copiedCode ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                      {copiedCode ? 'Đã chép' : 'Chép'}
+                    </button>
+                  </div>
+                )}
+
+                {course.defaultMeetUrl && (
+                  <a
+                    href={course.defaultMeetUrl}
+                    target={course.defaultMeetUrl.startsWith('#/') ? undefined : '_blank'}
+                    rel="noopener noreferrer"
+                    className="w-full py-2.5 rounded-xl bg-primary text-on-primary text-xs font-bold flex items-center justify-center gap-2 hover:opacity-95"
+                  >
+                    <Video size={15} />
+                    Vào phòng học trực tuyến
+                  </a>
+                )}
+              </div>
+            </aside>
+          </div>
+        )}
+
+        {activeTab === 'grades' && (
+          <div className="p-10 rounded-2xl bg-surface-container-lowest border border-outline-variant/50 text-center space-y-2">
+            <GraduationCap size={32} className="mx-auto text-primary/70" />
+            <h3 className="text-base font-bold text-on-surface">Bảng điểm Khóa học (Grades)</h3>
+            <p className="text-xs text-on-surface-variant max-w-md mx-auto">
+              Điểm các bài Quiz trắc nghiệm và Bài tập nộp file/Kaiwa của khóa học này sẽ tự động tổng hợp tại đây sau khi hoàn thiện Phase 5.
+            </p>
+          </div>
+        )}
+
+        {activeTab === 'schedule' && (
+          <div className="p-10 rounded-2xl bg-surface-container-lowest border border-outline-variant/50 text-center space-y-2">
+            <CalendarIcon size={32} className="mx-auto text-primary/70" />
+            <h3 className="text-base font-bold text-on-surface">Lịch học của lớp</h3>
+            <p className="text-xs text-on-surface-variant max-w-md mx-auto">
+              Danh sách các buổi học trực tuyến & lịch lặp hàng tuần (đồng bộ chấm đỏ lên Social Dashboard) sẽ được mở ở Phase 3.
+            </p>
+          </div>
+        )}
+
+        {activeTab === 'participants' && canManage && !previewAsStudent && (
+          <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-5 md:p-6 space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-outline-variant/40">
+              <div>
+                <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2">
+                  <Users size={18} className="text-primary" />
+                  Danh sách Học viên ({participants.length}/{course.maxStudents})
+                </h2>
+                <p className="text-xs text-on-surface-variant mt-0.5">
+                  Chia sẻ mã lớp <code className="font-mono font-bold text-primary">{course.joinCode}</code> hoặc thêm trực tiếp bằng email.
+                </p>
+              </div>
+
+              <form onSubmit={handleAddParticipant} className="flex items-center gap-2">
+                <input
+                  type="email"
+                  required
+                  value={addEmail}
+                  onChange={(e) => setAddEmail(e.target.value)}
+                  placeholder="Nhập email học viên..."
+                  className="px-3 py-2 rounded-xl border border-outline-variant bg-surface text-xs w-60 text-on-surface focus:outline-none focus:border-primary"
+                />
+                <button
+                  type="submit"
+                  disabled={addingStudent}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  <UserPlus size={14} />
+                  {addingStudent ? 'Đang thêm...' : 'Thêm vào lớp'}
+                </button>
+              </form>
+            </div>
+
+            {participants.length === 0 ? (
+              <p className="text-xs text-outline text-center py-8">Chưa có học viên nào đăng ký lớp này.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-outline-variant/40 text-on-surface-variant uppercase text-[11px]">
+                      <th className="py-2.5 pr-4">Học viên</th>
+                      <th className="py-2.5 pr-4">Cấp độ</th>
+                      <th className="py-2.5 pr-4">Tiến độ học liệu</th>
+                      <th className="py-2.5 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-outline-variant/30">
+                    {participants.map((p) => (
+                      <tr key={p.studentId} className="hover:bg-surface-container-low/50">
+                        <td className="py-3 pr-4">
+                          <div className="font-bold text-on-surface">{p.fullName}</div>
+                          <div className="text-[11px] text-on-surface-variant">{p.email}</div>
+                        </td>
+                        <td className="py-3 pr-4">
+                          <span className="px-2 py-0.5 rounded bg-surface-container-high font-bold">
+                            {p.jlptLevel || 'STARTER'}
+                          </span>
+                        </td>
+                        <td className="py-3 pr-4">
+                          <div className="flex items-center gap-2 max-w-[200px]">
+                            <div className="flex-1 h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+                              <div
+                                className="h-full bg-secondary rounded-full"
+                                style={{ width: `${p.progressPercent}%` }}
+                              />
+                            </div>
+                            <span className="font-semibold text-on-surface-variant">
+                              {p.completedItems}/{p.totalItems} ({p.progressPercent}%)
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveParticipant(p.studentId, p.fullName)}
+                            className="px-2.5 py-1 rounded-lg text-error hover:bg-error/10 font-bold cursor-pointer"
+                          >
+                            Xóa khỏi lớp
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Modal: Create/Edit Section */}
+      {sectionModal.open && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !savingSection && setSectionModal({ open: false })}
+        >
+          <form
+            onSubmit={handleSaveSection}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-on-surface">
+                {sectionModal.editing ? 'Chỉnh sửa chương/phần' : 'Thêm chương/phần mới'}
+              </h3>
+              <button type="button" onClick={() => setSectionModal({ open: false })} className="text-outline cursor-pointer">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-on-surface mb-1">Tên chương / tuần học *</label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={sectionTitle}
+                  onChange={(e) => setSectionTitle(e.target.value)}
+                  placeholder="VD: Tuần 1 — Ngữ pháp ～わけにはいかない"
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-on-surface mb-1">Mô tả ngắn (tùy chọn)</label>
+                <textarea
+                  rows={2}
+                  value={sectionSummary}
+                  onChange={(e) => setSectionSummary(e.target.value)}
+                  placeholder="Mục tiêu cần đạt của chương này..."
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface"
+                />
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sectionVisible}
+                  onChange={(e) => setSectionVisible(e.target.checked)}
+                  className="accent-primary"
+                />
+                Hiển thị chương này cho học viên
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setSectionModal({ open: false })}
+                className="px-4 py-2 rounded-xl border border-outline-variant text-xs font-semibold text-on-surface-variant cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={savingSection}
+                className="px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {savingSection ? 'Đang lưu...' : 'Lưu chương'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Create/Edit Course Item */}
+      {itemModal?.open && (
+        <CourseItemEditorModal
+          classroomId={courseId}
+          sectionId={itemModal.sectionId}
+          editingItem={itemModal.editing}
+          onClose={() => setItemModal(null)}
+          onSaved={() => {
+            showToast('success', itemModal.editing ? 'Đã cập nhật học liệu' : 'Đã thêm học liệu mới');
+            loadDetail();
+          }}
+        />
+      )}
+
+      {/* Modal: Edit Course Settings */}
+      {showSettingsModal && settingsForm && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => !savingSettings && setShowSettingsModal(false)}
+        >
+          <form
+            onSubmit={handleSaveCourseSettings}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl p-6 space-y-4 my-8"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-on-surface">Cài đặt khóa học</h3>
+              <button type="button" onClick={() => setShowSettingsModal(false)} className="text-outline cursor-pointer">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-on-surface mb-1">Tên khóa học *</label>
+                <input
+                  type="text"
+                  required
+                  value={settingsForm.name}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-on-surface mb-1">Học kỳ</label>
+                  <input
+                    type="text"
+                    value={settingsForm.semester || ''}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, semester: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-on-surface mb-1">Mã lớp</label>
+                  <input
+                    type="text"
+                    value={settingsForm.courseCode || ''}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, courseCode: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-on-surface mb-1">Chế độ đăng ký</label>
+                  <select
+                    value={settingsForm.enrollmentMode}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, enrollmentMode: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-xs text-on-surface"
+                  >
+                    <option value="PUBLIC">Mở tự đăng ký</option>
+                    <option value="CODE_ONLY">Chỉ qua mã lớp</option>
+                    <option value="CLOSED">Đóng đăng ký</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-on-surface mb-1">Trạng thái</label>
+                  <select
+                    value={settingsForm.status}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, status: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-xs text-on-surface"
+                  >
+                    <option value="PUBLISHED">Công bố</option>
+                    <option value="DRAFT">Bản nháp</option>
+                    <option value="ARCHIVED">Lưu trữ</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-on-surface mb-1">Sĩ số tối đa</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={settingsForm.maxStudents ?? 50}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, maxStudents: Number(e.target.value) || 50 })}
+                    className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-xs text-on-surface"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-on-surface mb-1">Màu chủ đề</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(COVER_THEMES).map(([key, t]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setSettingsForm({ ...settingsForm, coverTheme: key })}
+                      className={`h-7 px-2.5 rounded-lg bg-gradient-to-r ${t.gradient} text-white text-[11px] font-bold cursor-pointer ${
+                        settingsForm.coverTheme === key ? 'ring-2 ring-offset-2 ring-primary' : 'opacity-70'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-on-surface mb-1">Link phòng học mặc định</label>
+                <input
+                  type="text"
+                  value={settingsForm.defaultMeetUrl || ''}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, defaultMeetUrl: e.target.value })}
+                  placeholder="https://... hoặc #/meet/..."
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-on-surface mb-1">Mô tả</label>
+                <textarea
+                  rows={3}
+                  value={settingsForm.description || ''}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, description: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-outline-variant/40">
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="px-4 py-2 rounded-xl border border-outline-variant text-xs font-semibold text-on-surface-variant cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="px-5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {savingSettings ? 'Đang lưu...' : 'Lưu cài đặt'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

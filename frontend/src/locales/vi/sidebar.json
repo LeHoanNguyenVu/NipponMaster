@@ -2,6 +2,7 @@
   "brand": "NipponMaster",
   "modules": {
     "dashboard": "Bảng tin",
+    "courses": "Khóa học",
     "beginner": "Khóa Nhập Môn",
     "kanji": "Kho Hán Tự",
     "grammar": "Ngữ Pháp",
