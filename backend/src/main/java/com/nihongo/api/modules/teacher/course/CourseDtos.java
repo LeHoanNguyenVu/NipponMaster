@@ -32,6 +32,7 @@ public final class CourseDtos {
             int totalItems,
             int progressPercent,
             boolean isOwner,
+            long priceVnd,
             OffsetDateTime createdAt
     ) {
     }
@@ -120,7 +121,8 @@ public final class CourseDtos {
             String enrollmentMode,
             String status,
             Integer maxStudents,
-            String defaultMeetUrl
+            String defaultMeetUrl,
+            Long priceVnd
     ) {
     }
 
@@ -163,6 +165,59 @@ public final class CourseDtos {
 
     public record AddParticipantRequest(
             String email
+    ) {
+    }
+
+    public record CheckoutCourseRequest(
+            String joinCode,
+            String paymentMethod
+    ) {
+    }
+
+    public record CoursePaymentDto(
+            Long id,
+            Long classroomId,
+            String classroomName,
+            Long studentId,
+            String studentName,
+            String studentEmail,
+            long amountVnd,
+            double platformFeeRate,
+            long platformFeeVnd,
+            long teacherNetVnd,
+            String paymentMethod,
+            String status,
+            OffsetDateTime createdAt
+    ) {
+    }
+
+    public record CourseRevenueBreakdownDto(
+            Long classroomId,
+            String classroomName,
+            long priceVnd,
+            int paidStudents,
+            long grossVnd,
+            long platformFeeVnd,
+            long teacherNetVnd
+    ) {
+    }
+
+    public record TeacherRevenueSummaryDto(
+            long grossRevenueVnd,
+            long platformFeeVnd,
+            long teacherNetRevenueVnd,
+            double platformFeeRate,
+            int totalPaidEnrollments,
+            List<CourseRevenueBreakdownDto> courses,
+            List<CoursePaymentDto> recentPayments
+    ) {
+    }
+
+    public record CheckoutCourseResponse(
+            String mode,
+            String message,
+            CourseCardDto course,
+            CoursePaymentDto payment
     ) {
     }
 }

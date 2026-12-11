@@ -17,6 +17,7 @@ public class ClassroomResponse {
     private String joinCode;
     private Integer maxStudents;
     private long studentCount;
+    private Long priceVnd;
     private Boolean isActive;
     private LocalDateTime createdAt;
 
@@ -30,6 +31,7 @@ public class ClassroomResponse {
                 .joinCode(classroom.getJoinCode())
                 .maxStudents(classroom.getMaxStudents())
                 .studentCount(studentCount)
+                .priceVnd(classroom.getPriceVnd() != null ? classroom.getPriceVnd() : 0L)
                 .isActive(classroom.getIsActive())
                 .createdAt(classroom.getCreatedAt())
                 .build();

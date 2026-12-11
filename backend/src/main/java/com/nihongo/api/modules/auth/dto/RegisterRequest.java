@@ -19,4 +19,10 @@ public class RegisterRequest {
     @NotBlank(message = "Mật khẩu không được để trống")
     @Size(min = 6, max = 100, message = "Mật khẩu phải từ 6-100 ký tự")
     private String password;
+
+    // Cho phép chọn STUDENT hoặc TEACHER khi đăng ký (tuyệt đối không cho tự gán ADMIN)
+    private String role;
+
+    // Trình độ JLPT (dùng cho giảng viên đăng ký: N1, N2, N3...)
+    private String jlptLevel;
 }

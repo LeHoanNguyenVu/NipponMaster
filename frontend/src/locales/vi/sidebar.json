@@ -2,6 +2,7 @@
   "brand": "NipponMaster",
   "modules": {
     "dashboard": "Bảng tin",
+    "social": "Bảng tin cộng đồng",
     "courses": "Khóa học",
     "meet": "Phòng học Online",
     "beginner": "Khóa Nhập Môn",

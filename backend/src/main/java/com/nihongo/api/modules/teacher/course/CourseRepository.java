@@ -2,6 +2,7 @@ package com.nihongo.api.modules.teacher.course;
 
 import com.nihongo.api.modules.teacher.course.CourseDtos.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -16,6 +17,9 @@ import java.util.*;
 public class CourseRepository {
 
     private final JdbcTemplate jdbc;
+
+    @Value("${reading.retention.days:7}")
+    private int readingRetentionDays = 7;
 
     public record CourseRow(
             Long id,
@@ -39,6 +43,7 @@ public class CourseRepository {
             boolean isStarred,
             int completedItems,
             int totalItems,
+            long priceVnd,
             OffsetDateTime createdAt
     ) {
     }
@@ -80,7 +85,7 @@ public class CourseRepository {
 
     private static final String COURSE_SELECT_BASE = """
             SELECT c.id, c.name, c.description,
-                   COALESCE(c.course_code, c.join_code) AS course_code,
+                   c.course_code AS course_code,
                    c.semester, c.level AS jlpt_level,
                    COALESCE(c.cover_theme, 'emerald') AS cover_theme,
                    COALESCE(c.enrollment_mode, 'PUBLIC') AS enrollment_mode,
@@ -96,6 +101,7 @@ public class CourseRepository {
                    COALESCE(my_cs.is_starred, FALSE) AS is_starred,
                    COALESCE(comp.cnt, 0) AS completed_items,
                    COALESCE(tot.cnt, 0) AS total_items,
+                   COALESCE(c.price_vnd, 0) AS price_vnd,
                    c.created_at
             FROM public.classrooms c
             LEFT JOIN public.users t ON t.id = c.teacher_id
@@ -146,6 +152,7 @@ public class CourseRepository {
             rs.getBoolean("is_starred"),
             rs.getInt("completed_items"),
             rs.getInt("total_items"),
+            rs.getLong("price_vnd"),
             toOffset(rs.getTimestamp("created_at"))
     );
 
@@ -248,40 +255,132 @@ public class CourseRepository {
     public Long insertCourse(
             Long teacherId, String name, String description, String courseCode,
             String semester, String jlptLevel, String coverTheme, String enrollmentMode,
-            String status, String joinCode, int maxStudents, String defaultMeetUrl
+            String status, String joinCode, int maxStudents, String defaultMeetUrl, long priceVnd
     ) {
         return jdbc.queryForObject("""
                 INSERT INTO public.classrooms
                     (name, description, level, teacher_id, join_code, max_students, is_active,
-                     course_code, semester, cover_theme, enrollment_mode, status, default_meet_url, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?, ?, NOW(), NOW())
+                     course_code, semester, cover_theme, enrollment_mode, status, default_meet_url, price_vnd, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
                 RETURNING id
                 """,
                 Long.class,
                 name, description, jlptLevel, teacherId, joinCode, maxStudents,
-                courseCode, semester, coverTheme, enrollmentMode, status, defaultMeetUrl
+                courseCode, semester, coverTheme, enrollmentMode, status, defaultMeetUrl, priceVnd
         );
     }
 
     public void updateCourse(
             Long classroomId, String name, String description, String courseCode,
             String semester, String jlptLevel, String coverTheme, String enrollmentMode,
-            String status, int maxStudents, String defaultMeetUrl
+            String status, int maxStudents, String defaultMeetUrl, long priceVnd
     ) {
         jdbc.update("""
                 UPDATE public.classrooms
                 SET name = ?, description = ?, course_code = ?, semester = ?, level = ?,
                     cover_theme = ?, enrollment_mode = ?, status = ?, max_students = ?,
-                    default_meet_url = ?, updated_at = NOW()
+                    default_meet_url = ?, price_vnd = ?, updated_at = NOW()
                 WHERE id = ?
                 """,
                 name, description, courseCode, semester, jlptLevel,
-                coverTheme, enrollmentMode, status, maxStudents, defaultMeetUrl, classroomId
+                coverTheme, enrollmentMode, status, maxStudents, defaultMeetUrl, priceVnd, classroomId
+        );
+    }
+
+    // --- Paid Course Payments (15% Platform Fee / 85% Teacher Net) ---
+
+    public Optional<CoursePaymentDto> findPayment(Long classroomId, Long studentId) {
+        List<CoursePaymentDto> list = jdbc.query("""
+                SELECT p.id, p.classroom_id, c.name AS classroom_name,
+                       p.student_id, COALESCE(u.full_name, 'Học viên') AS student_name, u.email AS student_email,
+                       p.amount_vnd, p.platform_fee_rate, p.platform_fee_vnd, p.teacher_net_vnd,
+                       p.payment_method, p.status, p.created_at
+                FROM public.course_payments p
+                JOIN public.classrooms c ON c.id = p.classroom_id
+                LEFT JOIN public.users u ON u.id = p.student_id
+                WHERE p.classroom_id = ? AND p.student_id = ?
+                """, (rs, i) -> mapPayment(rs), classroomId, studentId);
+        return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+    }
+
+    public Long insertCoursePayment(
+            Long classroomId, Long teacherId, Long studentId,
+            long amountVnd, double feeRatePercent, long platformFeeVnd, long teacherNetVnd, String paymentMethod
+    ) {
+        return jdbc.queryForObject("""
+                INSERT INTO public.course_payments
+                    (classroom_id, teacher_id, student_id, amount_vnd, platform_fee_rate,
+                     platform_fee_vnd, teacher_net_vnd, payment_method, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PAID', NOW())
+                ON CONFLICT (classroom_id, student_id)
+                DO UPDATE SET status = 'PAID'
+                RETURNING id
+                """, Long.class,
+                classroomId, teacherId, studentId, amountVnd, feeRatePercent, platformFeeVnd, teacherNetVnd, paymentMethod);
+    }
+
+    public List<CourseRevenueBreakdownDto> findTeacherCourseRevenueBreakdown(Long teacherId) {
+        return jdbc.query("""
+                SELECT c.id AS classroom_id, c.name AS classroom_name, COALESCE(c.price_vnd, 0) AS price_vnd,
+                       COUNT(p.id) AS paid_students,
+                       COALESCE(SUM(p.amount_vnd), 0) AS gross_vnd,
+                       COALESCE(SUM(p.platform_fee_vnd), 0) AS platform_fee_vnd,
+                       COALESCE(SUM(p.teacher_net_vnd), 0) AS teacher_net_vnd
+                FROM public.classrooms c
+                LEFT JOIN public.course_payments p ON p.classroom_id = c.id AND p.status = 'PAID'
+                WHERE c.teacher_id = ?
+                GROUP BY c.id, c.name, c.price_vnd
+                ORDER BY gross_vnd DESC, c.created_at DESC
+                """, (rs, i) -> new CourseRevenueBreakdownDto(
+                rs.getLong("classroom_id"),
+                rs.getString("classroom_name"),
+                rs.getLong("price_vnd"),
+                rs.getInt("paid_students"),
+                rs.getLong("gross_vnd"),
+                rs.getLong("platform_fee_vnd"),
+                rs.getLong("teacher_net_vnd")
+        ), teacherId);
+    }
+
+    public List<CoursePaymentDto> findRecentTeacherPayments(Long teacherId) {
+        return jdbc.query("""
+                SELECT p.id, p.classroom_id, c.name AS classroom_name,
+                       p.student_id, COALESCE(u.full_name, 'Học viên') AS student_name, u.email AS student_email,
+                       p.amount_vnd, p.platform_fee_rate, p.platform_fee_vnd, p.teacher_net_vnd,
+                       p.payment_method, p.status, p.created_at
+                FROM public.course_payments p
+                JOIN public.classrooms c ON c.id = p.classroom_id
+                LEFT JOIN public.users u ON u.id = p.student_id
+                WHERE p.teacher_id = ? AND p.status = 'PAID'
+                ORDER BY p.created_at DESC, p.id DESC
+                LIMIT 30
+                """, (rs, i) -> mapPayment(rs), teacherId);
+    }
+
+    private static CoursePaymentDto mapPayment(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new CoursePaymentDto(
+                rs.getLong("id"),
+                rs.getLong("classroom_id"),
+                rs.getString("classroom_name"),
+                rs.getLong("student_id"),
+                rs.getString("student_name"),
+                rs.getString("student_email"),
+                rs.getLong("amount_vnd"),
+                rs.getDouble("platform_fee_rate"),
+                rs.getLong("platform_fee_vnd"),
+                rs.getLong("teacher_net_vnd"),
+                rs.getString("payment_method"),
+                rs.getString("status"),
+                toOffset(rs.getTimestamp("created_at"))
         );
     }
 
     public void deleteCourse(Long classroomId) {
         jdbc.update("DELETE FROM public.classrooms WHERE id = ?", classroomId);
+    }
+
+    public void lockClassroom(Long classroomId) {
+        jdbc.query("SELECT id FROM public.classrooms WHERE id = ? FOR UPDATE", rs -> {}, classroomId);
     }
 
     public void upsertEnrollment(Long classroomId, Long studentId) {
@@ -573,74 +672,210 @@ public class CourseRepository {
 
     public List<SystemResourceOptionDto> searchSystemResources(String type, String q, int limit) {
         String normType = type == null ? "READING" : type.trim().toUpperCase(Locale.ROOT);
-        String like = (q == null || q.isBlank()) ? "%" : "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+        List<String> tokens = tokenizeQuery(q);
         int safeLimit = Math.max(1, Math.min(limit, 30));
 
         return switch (normType) {
-            case "READING" -> jdbc.query("""
-                    SELECT v.id, v.title_ja, v.title_vi, v.jlpt_level
-                    FROM public.reading_article_versions v
-                    JOIN public.reading_articles a ON a.id = v.article_id
-                    WHERE a.status = 'PUBLISHED'
-                      AND (LOWER(v.title_ja) LIKE ? OR LOWER(COALESCE(v.title_vi, '')) LIKE ? OR LOWER(v.jlpt_level) LIKE ?)
-                    ORDER BY v.id DESC
-                    LIMIT ?
-                    """, (rs, i) -> new SystemResourceOptionDto(
-                    "READING",
-                    rs.getLong("id"),
-                    rs.getString("title_ja"),
-                    rs.getString("title_vi"),
-                    rs.getString("jlpt_level"),
-                    "#/reading/" + rs.getLong("id")
-            ), like, like, like, safeLimit);
+            case "READING" -> searchActiveReadingResources(tokens, safeLimit);
+            case "EXAM" -> searchExamResources(tokens, safeLimit);
+            case "GRAMMAR" -> searchGrammarResources(tokens, safeLimit);
+            case "KANJI" -> searchKanjiResources(tokens, safeLimit);
+            default -> List.of();
+        };
+    }
 
-            case "EXAM" -> jdbc.query("""
+    private List<SystemResourceOptionDto> searchActiveReadingResources(List<String> tokens, int limit) {
+        // Chỉ hiển thị các bài đọc PUBLISHED còn trong thời hạn đọc (khớp reading.retention.days với ReadingArticleRepository)
+        StringBuilder sql = new StringBuilder("""
+                SELECT v.id, v.title_ja, v.title_vi, v.jlpt_level
+                FROM public.reading_article_versions v
+                JOIN public.reading_articles a ON a.id = v.article_id
+                WHERE a.status = 'PUBLISHED'
+                  AND COALESCE(a.published_at, a.created_at) >= NOW() - make_interval(days => ?)
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(Math.max(1, readingRetentionDays));
+        for (String tok : tokens) {
+            sql.append(" AND LOWER(CONCAT_WS(' ', 'luyện đọc báo reading', v.jlpt_level, COALESCE(v.title_ja, ''), COALESCE(v.title_vi, ''))) LIKE ? ");
+            params.add("%" + tok + "%");
+        }
+        sql.append(" ORDER BY COALESCE(a.published_at, a.created_at) DESC, v.id DESC LIMIT ? ");
+        params.add(limit);
+
+        return jdbc.query(sql.toString(), (rs, i) -> new SystemResourceOptionDto(
+                "READING",
+                rs.getLong("id"),
+                rs.getString("title_ja"),
+                rs.getString("title_vi"),
+                rs.getString("jlpt_level"),
+                "#/reading/" + rs.getLong("id")
+        ), params.toArray());
+    }
+
+    private List<SystemResourceOptionDto> searchExamResources(List<String> tokens, int limit) {
+        // Kết hợp đề JLPT chính thức (jlpt_exam_papers) và đề do giảng viên tự soạn (exams)
+        StringBuilder sqlPapers = new StringBuilder("""
+                SELECT id, title, level_code, session_vi, total_minutes, question_count, exam_year
+                FROM public.jlpt_exam_papers
+                WHERE 1=1
+                """);
+        List<Object> paperParams = new ArrayList<>();
+        for (String tok : tokens) {
+            sqlPapers.append(" AND LOWER(CONCAT_WS(' ', 'đề thi jlpt exam', level_code, COALESCE(title, ''), COALESCE(session_vi, ''), CAST(exam_year AS TEXT))) LIKE ? ");
+            paperParams.add("%" + tok + "%");
+        }
+        sqlPapers.append("""
+                ORDER BY CASE level_code WHEN 'N5' THEN 1 WHEN 'N4' THEN 2 WHEN 'N3' THEN 3 WHEN 'N2' THEN 4 WHEN 'N1' THEN 5 ELSE 6 END,
+                         exam_year DESC, id ASC
+                LIMIT ?
+                """);
+        paperParams.add(limit);
+
+        List<SystemResourceOptionDto> results = new ArrayList<>(jdbc.query(sqlPapers.toString(), (rs, i) -> {
+            String paperId = rs.getString("id");
+            long stableId = Math.abs((long) paperId.hashCode());
+            return new SystemResourceOptionDto(
+                    "EXAM",
+                    stableId == 0L ? (long) (i + 1) : stableId,
+                    rs.getString("title"),
+                    rs.getInt("question_count") + " câu • " + rs.getInt("total_minutes") + " phút",
+                    rs.getString("level_code"),
+                    "#/exams"
+            );
+        }, paperParams.toArray()));
+
+        if (results.size() < limit) {
+            StringBuilder sqlCustom = new StringBuilder("""
                     SELECT id, title, exam_type, jlpt_level, duration_minutes
                     FROM public.exams
-                    WHERE LOWER(title) LIKE ? OR LOWER(jlpt_level) LIKE ?
-                    ORDER BY id DESC
-                    LIMIT ?
-                    """, (rs, i) -> new SystemResourceOptionDto(
+                    WHERE COALESCE(is_published, TRUE) = TRUE
+                    """);
+            List<Object> customParams = new ArrayList<>();
+            for (String tok : tokens) {
+                sqlCustom.append(" AND LOWER(CONCAT_WS(' ', 'đề thi jlpt exam', COALESCE(jlpt_level, ''), COALESCE(title, ''), COALESCE(exam_type, ''))) LIKE ? ");
+                customParams.add("%" + tok + "%");
+            }
+            sqlCustom.append(" ORDER BY id DESC LIMIT ? ");
+            customParams.add(limit - results.size());
+
+            results.addAll(jdbc.query(sqlCustom.toString(), (rs, i) -> new SystemResourceOptionDto(
                     "EXAM",
                     rs.getLong("id"),
                     rs.getString("title"),
                     rs.getString("exam_type") + " • " + rs.getInt("duration_minutes") + " phút",
                     rs.getString("jlpt_level"),
                     "#/exams"
-            ), like, like, safeLimit);
+            ), customParams.toArray()));
+        }
+        return results;
+    }
 
-            case "GRAMMAR" -> jdbc.query("""
-                    SELECT id, title_vi, title_ja, level_code, lesson_number
-                    FROM public.grammar_lessons
-                    WHERE is_active = TRUE
-                      AND (LOWER(title_vi) LIKE ? OR LOWER(title_ja) LIKE ? OR LOWER(level_code) LIKE ?)
-                    ORDER BY level_code ASC, sort_order ASC
-                    LIMIT ?
-                    """, (rs, i) -> new SystemResourceOptionDto(
+    private List<SystemResourceOptionDto> searchGrammarResources(List<String> tokens, int limit) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT gl.id, gl.title_vi, gl.title_ja, gl.level_code, gl.lesson_number
+                FROM public.grammar_lessons gl
+                WHERE COALESCE(gl.is_active, TRUE) = TRUE
+                """);
+        List<Object> params = new ArrayList<>();
+        for (String tok : tokens) {
+            sql.append("""
+                     AND (
+                        LOWER(CONCAT_WS(' ', 'ngữ pháp grammar', 'bài ' || gl.lesson_number, gl.level_code, COALESCE(gl.title_vi, ''), COALESCE(gl.title_ja, ''))) LIKE ?
+                        OR EXISTS (
+                            SELECT 1 FROM public.grammar_timestamps gt
+                            WHERE gt.lesson_id = gl.id
+                              AND LOWER(CONCAT_WS(' ', COALESCE(gt.pattern, ''), COALESCE(gt.title, ''), COALESCE(gt.summary, ''))) LIKE ?
+                        )
+                     )
+                    """);
+            String pat = "%" + tok + "%";
+            params.add(pat);
+            params.add(pat);
+        }
+        sql.append("""
+                ORDER BY CASE gl.level_code WHEN 'N5' THEN 1 WHEN 'N4' THEN 2 WHEN 'N3' THEN 3 WHEN 'N2' THEN 4 WHEN 'N1' THEN 5 ELSE 6 END,
+                         gl.sort_order ASC, gl.id ASC
+                LIMIT ?
+                """);
+        params.add(limit);
+
+        return jdbc.query(sql.toString(), (rs, i) -> {
+            String titleVi = rs.getString("title_vi");
+            String title = (titleVi != null && titleVi.toLowerCase(Locale.ROOT).startsWith("bài "))
+                    ? titleVi
+                    : "Bài " + rs.getInt("lesson_number") + ": " + (titleVi != null ? titleVi : "");
+            return new SystemResourceOptionDto(
                     "GRAMMAR",
                     rs.getLong("id"),
-                    "Bài " + rs.getInt("lesson_number") + ": " + rs.getString("title_vi"),
+                    title,
                     rs.getString("title_ja"),
                     rs.getString("level_code"),
                     "#/grammar"
-            ), like, like, like, safeLimit);
+            );
+        }, params.toArray());
+    }
 
-            case "KANJI" -> jdbc.query("""
+    private List<SystemResourceOptionDto> searchKanjiResources(List<String> tokens, int limit) {
+        // Ưu tiên tìm theo Chương Kanji (kanji_chapters) rồi bổ sung từng chữ Kanji (kanjis)
+        StringBuilder sqlChapters = new StringBuilder("""
+                SELECT id, chapter_number, jlpt_level, title_vi, title_ja, kanji_count
+                FROM public.kanji_chapters
+                WHERE 1=1
+                """);
+        List<Object> chapParams = new ArrayList<>();
+        for (String tok : tokens) {
+            sqlChapters.append(" AND LOWER(CONCAT_WS(' ', 'kanji hán tự chương ' || chapter_number, jlpt_level, COALESCE(title_vi, ''), COALESCE(title_ja, ''))) LIKE ? ");
+            chapParams.add("%" + tok + "%");
+        }
+        sqlChapters.append("""
+                ORDER BY CASE jlpt_level WHEN 'N5' THEN 1 WHEN 'N4' THEN 2 WHEN 'N3' THEN 3 WHEN 'N2' THEN 4 WHEN 'N1' THEN 5 ELSE 6 END,
+                         display_order ASC, id ASC
+                LIMIT ?
+                """);
+        chapParams.add(limit);
+
+        List<SystemResourceOptionDto> results = new ArrayList<>(jdbc.query(sqlChapters.toString(), (rs, i) -> new SystemResourceOptionDto(
+                "KANJI",
+                rs.getLong("id"),
+                "Chương " + rs.getInt("chapter_number") + ": " + rs.getString("title_vi"),
+                rs.getInt("kanji_count") + " chữ Hán" + (rs.getString("title_ja") != null ? " • " + rs.getString("title_ja") : ""),
+                rs.getString("jlpt_level"),
+                "#/kanji"
+        ), chapParams.toArray()));
+
+        if (results.size() < limit) {
+            StringBuilder sqlKanjis = new StringBuilder("""
                     SELECT id, character, han_viet, meaning, jlpt_level
                     FROM public.kanjis
-                    WHERE LOWER(character) LIKE ? OR LOWER(COALESCE(han_viet, '')) LIKE ? OR LOWER(meaning) LIKE ?
-                    ORDER BY id ASC
-                    LIMIT ?
-                    """, (rs, i) -> new SystemResourceOptionDto(
+                    WHERE 1=1
+                    """);
+            List<Object> kanjiParams = new ArrayList<>();
+            for (String tok : tokens) {
+                sqlKanjis.append(" AND LOWER(CONCAT_WS(' ', 'kanji hán tự', COALESCE(jlpt_level, ''), character, COALESCE(han_viet, ''), COALESCE(meaning, ''))) LIKE ? ");
+                kanjiParams.add("%" + tok + "%");
+            }
+            sqlKanjis.append(" ORDER BY id ASC LIMIT ? ");
+            kanjiParams.add(limit - results.size());
+
+            results.addAll(jdbc.query(sqlKanjis.toString(), (rs, i) -> new SystemResourceOptionDto(
                     "KANJI",
-                    rs.getLong("id"),
+                    100_000L + rs.getLong("id"),
                     rs.getString("character") + (rs.getString("han_viet") != null ? " (" + rs.getString("han_viet") + ")" : ""),
                     rs.getString("meaning"),
                     rs.getString("jlpt_level"),
                     "#/kanji"
-            ), like, like, like, safeLimit);
+            ), kanjiParams.toArray()));
+        }
+        return results;
+    }
 
-            default -> List.of();
-        };
+    private static List<String> tokenizeQuery(String q) {
+        if (q == null || q.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(q.trim().toLowerCase(Locale.ROOT).split("\\s+"))
+                .filter(s -> !s.isBlank())
+                .limit(6)
+                .toList();
     }
 }

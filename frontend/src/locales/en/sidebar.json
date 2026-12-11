@@ -2,6 +2,7 @@
   "brand": "NipponMaster",
   "modules": {
     "dashboard": "News Feed",
+    "social": "Community Feed",
     "courses": "Courses",
     "meet": "Online Classroom",
     "beginner": "Starter Course",

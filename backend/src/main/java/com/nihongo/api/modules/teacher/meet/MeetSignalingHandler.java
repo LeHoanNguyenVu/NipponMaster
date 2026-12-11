@@ -19,6 +19,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * WebSocket Signaling Server cho Phòng học Online (WebRTC Mesh + Chat + Host Controls + Auto-Attendance).
@@ -30,6 +31,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MeetSignalingHandler extends TextWebSocketHandler {
 
     private static final Set<String> ALLOWED_REACTIONS = Set.of("👍", "👏", "❤️", "😂", "❓", "🔥");
+    private static final int MAX_PEERS_PER_ROOM = 30;
+    private static final int MAX_PAYLOAD_CHARS = 65_536;
+    private static final int MAX_CHAT_PER_MIN = 20;
+    private static final int MAX_REACTIONS_PER_MIN = 15;
 
     private final MeetTicketStore ticketStore;
     private final MeetRepository meetRepository;
@@ -47,6 +52,9 @@ public class MeetSignalingHandler extends TextWebSocketHandler {
         final String avatarUrl;
         final boolean isHost;
         final Instant connectedAt;
+        final AtomicBoolean leaveRecorded = new AtomicBoolean(false);
+        final Deque<Long> chatTimestamps = new ArrayDeque<>();
+        final Deque<Long> reactionTimestamps = new ArrayDeque<>();
         volatile boolean micOn = false;
         volatile boolean camOn = false;
         volatile boolean screenSharing = false;
@@ -57,10 +65,23 @@ public class MeetSignalingHandler extends TextWebSocketHandler {
             this.roomId = t.roomId();
             this.roomCode = t.roomCode();
             this.userId = t.userId();
-            this.fullName = t.fullName();
+            this.fullName = (t.fullName() != null && !t.fullName().isBlank()) ? t.fullName() : "Người tham gia";
             this.avatarUrl = t.avatarUrl();
             this.isHost = t.isHost();
             this.connectedAt = Instant.now();
+        }
+
+        synchronized boolean allowAction(Deque<Long> bucket, int maxPerMinute) {
+            long now = System.currentTimeMillis();
+            long cutoff = now - 60_000L;
+            while (!bucket.isEmpty() && bucket.peekFirst() < cutoff) {
+                bucket.pollFirst();
+            }
+            if (bucket.size() >= maxPerMinute) {
+                return false;
+            }
+            bucket.addLast(now);
+            return true;
         }
 
         Map<String, Object> toPublicMap() {
@@ -109,16 +130,38 @@ public class MeetSignalingHandler extends TextWebSocketHandler {
         }
 
         TicketPayload t = payloadOpt.get();
+        String roomStatus = null;
+        try {
+            roomStatus = meetRepository.findRoomStatus(t.roomId());
+        } catch (Exception ignored) {
+        }
+        if ("ENDED".equalsIgnoreCase(roomStatus)) {
+            sendJson(session, Map.of("type", "ROOM_ENDED", "reason", "Buổi học trực tuyến này đã kết thúc."));
+            session.close(CloseStatus.NORMAL);
+            return;
+        }
+
         PeerState peer = new PeerState(session, t);
+        List<Map<String, Object>> existingPeers = new ArrayList<>();
+        AtomicBoolean roomFull = new AtomicBoolean(false);
+
+        rooms.compute(roomCode, (k, existingMap) -> {
+            Map<String, PeerState> map = existingMap != null ? existingMap : new ConcurrentHashMap<>();
+            if (map.size() >= MAX_PEERS_PER_ROOM) {
+                roomFull.set(true);
+                return map;
+            }
+            map.values().forEach(p -> existingPeers.add(p.toPublicMap()));
+            map.put(session.getId(), peer);
+            return map;
+        });
+
+        if (roomFull.get()) {
+            sendJson(session, Map.of("type", "ERROR", "message", "Phòng học đã đạt giới hạn 30 người tham gia."));
+            session.close(CloseStatus.POLICY_VIOLATION);
+            return;
+        }
         session.getAttributes().put("peer", peer);
-
-        Map<String, PeerState> roomPeers = rooms.computeIfAbsent(roomCode, k -> new ConcurrentHashMap<>());
-        // Gửi ROOM_STATE kèm danh sách peer hiện có trước khi thêm peer mới
-        List<Map<String, Object>> existingPeers = roomPeers.values().stream()
-                .map(PeerState::toPublicMap)
-                .toList();
-
-        roomPeers.put(session.getId(), peer);
 
         try {
             meetRepository.recordJoin(t.roomId(), t.userId(), t.isHost());
@@ -143,10 +186,14 @@ public class MeetSignalingHandler extends TextWebSocketHandler {
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         PeerState sender = (PeerState) session.getAttributes().get("peer");
         if (sender == null) return;
+        String payloadStr = message.getPayload();
+        if (payloadStr.length() > MAX_PAYLOAD_CHARS) {
+            return;
+        }
 
         JsonNode root;
         try {
-            root = mapper.readTree(message.getPayload());
+            root = mapper.readTree(payloadStr);
         } catch (Exception e) {
             return;
         }
@@ -192,6 +239,9 @@ public class MeetSignalingHandler extends TextWebSocketHandler {
                 ));
             }
             case "REACTION" -> {
+                if (!sender.allowAction(sender.reactionTimestamps, MAX_REACTIONS_PER_MIN)) {
+                    return;
+                }
                 String emoji = root.path("emoji").asText("");
                 if (ALLOWED_REACTIONS.contains(emoji)) {
                     broadcastAll(sender.roomCode, Map.of(
@@ -204,6 +254,10 @@ public class MeetSignalingHandler extends TextWebSocketHandler {
                 }
             }
             case "CHAT" -> {
+                if (!sender.allowAction(sender.chatTimestamps, MAX_CHAT_PER_MIN)) {
+                    sendJson(session, Map.of("type", "ERROR", "message", "Bạn đang gửi tin nhắn quá nhanh, vui lòng chờ giây lát."));
+                    return;
+                }
                 String rawText = root.path("content").asText("").trim();
                 if (!rawText.isEmpty()) {
                     String safeText = rawText.length() > 1000 ? rawText.substring(0, 1000) : rawText;
@@ -244,6 +298,7 @@ public class MeetSignalingHandler extends TextWebSocketHandler {
                             "screenSharing", target.screenSharing
                     ));
                 } else if ("KICK_USER".equals(action) && target != null && !target.isHost) {
+                    ticketStore.banUser(sender.roomId, target.userId);
                     sendJson(target.session, Map.of("type", "KICKED", "reason", "Bạn đã được mời ra khỏi phòng học."));
                     try {
                         target.session.close(CloseStatus.NORMAL);
@@ -262,23 +317,30 @@ public class MeetSignalingHandler extends TextWebSocketHandler {
         PeerState peer = (PeerState) session.getAttributes().get("peer");
         if (peer == null) return;
 
-        Map<String, PeerState> roomPeers = rooms.get(peer.roomCode);
-        if (roomPeers != null) {
-            roomPeers.remove(session.getId());
-            if (roomPeers.isEmpty()) {
-                rooms.remove(peer.roomCode, roomPeers);
-            } else {
-                broadcastAll(peer.roomCode, Map.of(
-                        "type", "PEER_LEFT",
-                        "peerId", session.getId(),
-                        "userId", peer.userId
-                ));
+        AtomicBoolean shouldBroadcast = new AtomicBoolean(false);
+        rooms.computeIfPresent(peer.roomCode, (k, map) -> {
+            map.remove(session.getId());
+            if (map.isEmpty()) {
+                return null;
             }
+            shouldBroadcast.set(true);
+            return map;
+        });
+
+        if (shouldBroadcast.get()) {
+            broadcastAll(peer.roomCode, Map.of(
+                    "type", "PEER_LEFT",
+                    "peerId", session.getId(),
+                    "userId", peer.userId
+            ));
         }
         recordPeerLeaveSafe(peer);
     }
 
     private void recordPeerLeaveSafe(PeerState peer) {
+        if (!peer.leaveRecorded.compareAndSet(false, true)) {
+            return;
+        }
         try {
             int sec = (int) Math.max(1, Duration.between(peer.connectedAt, Instant.now()).toSeconds());
             meetRepository.recordLeave(peer.roomId, peer.userId, sec);

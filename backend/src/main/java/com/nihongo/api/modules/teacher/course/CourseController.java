@@ -63,6 +63,24 @@ public class CourseController {
         ));
     }
 
+    @PostMapping("/courses/{classroomId}/checkout")
+    public ResponseEntity<ApiResponse<CheckoutCourseResponse>> checkoutCourse(
+            Authentication auth,
+            @PathVariable Long classroomId,
+            @RequestBody(required = false) CheckoutCourseRequest req
+    ) {
+        Long userId = (Long) auth.getPrincipal();
+        CheckoutCourseResponse result = courseService.checkoutAndEnroll(classroomId, userId, isAdmin(auth), req);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(result.message(), result));
+    }
+
+    @GetMapping("/teacher/revenue")
+    @PreAuthorize("hasAnyRole('TEACHER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<TeacherRevenueSummaryDto>> getTeacherRevenue(Authentication auth) {
+        Long userId = (Long) auth.getPrincipal();
+        return ResponseEntity.ok(ApiResponse.ok(courseService.getTeacherRevenue(userId)));
+    }
+
     @PostMapping("/courses/enroll-by-code")
     public ResponseEntity<ApiResponse<CourseCardDto>> enrollByCode(
             Authentication auth,

@@ -27,6 +27,8 @@ public final class CourseSecurityLimits {
     public static final int MAX_ITEM_TITLE_LEN = 250;
     public static final int MAX_REPEAT_WEEKS = 24;
     public static final int MAX_REPEAT_OCCURRENCES = 24;
+    public static final long MAX_COURSE_PRICE_VND = 50_000_000L;
+    public static final double PLATFORM_FEE_RATE = 0.15; // Hệ thống giữ 15%, Giảng viên nhận 85%
 
     // --- Rate-limit & Redis keys ---
     public static final int RL_MATERIAL_UPLOAD_MAX = 20;
@@ -41,7 +43,9 @@ public final class CourseSecurityLimits {
             "sh", "ps1", "vbs", "jsp", "jspx", "php", "jar", "war", "class", "msi"
     );
 
-    private static final Pattern INTERNAL_MEET_HASH = Pattern.compile("^#/meet/[a-zA-Z0-9_-]{4,64}$");
+    private static final Pattern INTERNAL_APP_HASH = Pattern.compile(
+            "^#/(meet|reading|exams|grammar|kanji|courses|beginner)(/[a-zA-Z0-9_-]{1,64})?(\\?[a-zA-Z0-9_=&-]{1,120})?$"
+    );
     private static final Pattern SAFE_ROOM_CODE = Pattern.compile("^[a-zA-Z0-9_-]{4,64}$");
 
     public record DetectedMaterial(String extension, String contentType, String safeDisplayName) {
@@ -168,7 +172,7 @@ public final class CourseSecurityLimits {
         if (trimmed.length() > 1000) {
             throw new BusinessException(fieldLabel + " quá dài (tối đa 1000 ký tự)");
         }
-        if (INTERNAL_MEET_HASH.matcher(trimmed).matches()) {
+        if (INTERNAL_APP_HASH.matcher(trimmed).matches()) {
             return trimmed;
         }
         URI uri;
@@ -222,6 +226,21 @@ public final class CourseSecurityLimits {
             return "file";
         }
         return cleaned.length() > 120 ? cleaned.substring(0, 120) : cleaned;
+    }
+
+    public static String csvSafe(String raw) {
+        if (raw == null) {
+            return "\"\"";
+        }
+        String val = raw;
+        String trimmedStart = val.stripLeading();
+        if (!trimmedStart.isEmpty()) {
+            char c = trimmedStart.charAt(0);
+            if (c == '=' || c == '+' || c == '-' || c == '@' || c == '\t' || c == '\r' || c == '\n') {
+                val = "'" + val;
+            }
+        }
+        return "\"" + val.replace("\"", "\"\"") + "\"";
     }
 
     private static String extractExtension(String fileName) {

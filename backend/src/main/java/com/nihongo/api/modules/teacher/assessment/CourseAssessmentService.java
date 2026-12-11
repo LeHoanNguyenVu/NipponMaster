@@ -5,6 +5,7 @@ import com.nihongo.api.common.exception.ResourceNotFoundException;
 import com.nihongo.api.modules.teacher.assessment.AssessmentDtos.*;
 import com.nihongo.api.modules.teacher.assessment.CourseAssessmentRepository.*;
 import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
+import com.nihongo.api.modules.teacher.common.CourseSecurityLimits;
 import com.nihongo.api.modules.teacher.course.CourseDtos.UploadedMaterialDto;
 import com.nihongo.api.modules.teacher.course.CourseMaterialService;
 import com.nihongo.api.modules.teacher.course.CourseRepository;
@@ -29,6 +30,7 @@ import java.util.stream.Collectors;
 public class CourseAssessmentService {
 
     private static final Set<String> VALID_SUBMISSION_TYPES = Set.of("TEXT", "FILE", "AUDIO", "BOTH");
+    private static final Set<String> AUDIO_EXTENSIONS = Set.of("MP3", "WAV", "M4A", "WEBM");
 
     private final CourseAssessmentRepository assessmentRepository;
     private final CourseRepository courseRepository;
@@ -133,6 +135,10 @@ public class CourseAssessmentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài Quiz"));
         CourseRow course = verifyCourseAccess(quiz.classroomId(), viewerId, isAdmin);
         boolean canManage = isAdmin || course.teacherId().equals(viewerId);
+        if (!canManage && quiz.courseItemId() != null
+                && !assessmentRepository.isCourseItemVisibleToStudents(quiz.courseItemId())) {
+            throw new AccessDeniedException("Bài Quiz hiện đang bị ẩn");
+        }
 
         List<QuestionRow> questions = assessmentRepository.findQuestionsByQuiz(quizId);
         List<AttemptRow> myAttempts = assessmentRepository.findAttempts(quizId, viewerId);
@@ -150,8 +156,9 @@ public class CourseAssessmentService {
                 ))
                 .toList();
 
+        boolean revealFeedback = canManage || shouldRevealQuizFeedback(quiz, myAttempts.size());
         List<QuizAttemptDto> attemptDtos = myAttempts.stream()
-                .map(a -> toAttemptDto(a, quiz, questions, canManage || quiz.showAnswersAfterSubmit()))
+                .map(a -> toAttemptDto(a, quiz, questions, revealFeedback))
                 .toList();
 
         boolean canAttempt = canManage || myAttempts.size() < quiz.maxAttempts();
@@ -181,7 +188,16 @@ public class CourseAssessmentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài Quiz"));
         CourseRow course = verifyCourseAccess(quiz.classroomId(), studentId, isAdmin);
         boolean isTeacher = isAdmin || course.teacherId().equals(studentId);
+        if (!isTeacher && quiz.courseItemId() != null
+                && !assessmentRepository.isCourseItemVisibleToStudents(quiz.courseItemId())) {
+            throw new AccessDeniedException("Bài Quiz hiện đang bị ẩn");
+        }
+        if (!isTeacher && quiz.dueAt() != null && OffsetDateTime.now(ZoneOffset.UTC).isAfter(quiz.dueAt())) {
+            throw new BusinessException("Đã quá hạn làm bài Quiz");
+        }
 
+        // Khóa advisory theo (quizId, studentId) ngăn race condition vượt maxAttempts khi gửi đồng thời
+        assessmentRepository.acquireQuizSubmitLock(quizId, studentId);
         int existingCount = assessmentRepository.countAttempts(quizId, studentId);
         if (!isTeacher && existingCount >= quiz.maxAttempts()) {
             throw new BusinessException("Bạn đã hết số lượt làm bài (" + quiz.maxAttempts() + " lượt)");
@@ -223,7 +239,8 @@ public class CourseAssessmentService {
         AttemptRow saved = new AttemptRow(
                 attemptId, quizId, studentId, submittedAnswers, earned, maxPoints, percent, startedAt, OffsetDateTime.now(ZoneOffset.UTC)
         );
-        return toAttemptDto(saved, quiz, questions, isTeacher || quiz.showAnswersAfterSubmit());
+        boolean revealFeedback = isTeacher || shouldRevealQuizFeedback(quiz, existingCount + 1);
+        return toAttemptDto(saved, quiz, questions, revealFeedback);
     }
 
     // --- Assignments & Submissions ---
@@ -282,6 +299,10 @@ public class CourseAssessmentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài tập"));
         CourseRow course = verifyCourseAccess(assignment.classroomId(), viewerId, isAdmin);
         boolean canManage = isAdmin || course.teacherId().equals(viewerId);
+        if (!canManage && assignment.courseItemId() != null
+                && !assessmentRepository.isCourseItemVisibleToStudents(assignment.courseItemId())) {
+            throw new AccessDeniedException("Bài tập hiện đang bị ẩn");
+        }
 
         SubmissionDto mySub = assessmentRepository.findSubmission(assignmentId, viewerId)
                 .map(CourseAssessmentService::toSubmissionDto)
@@ -323,7 +344,12 @@ public class CourseAssessmentService {
     ) {
         AssignmentRow assignment = assessmentRepository.findAssignmentById(assignmentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy bài tập"));
-        verifyCourseAccess(assignment.classroomId(), studentId, isAdmin);
+        CourseRow course = verifyCourseAccess(assignment.classroomId(), studentId, isAdmin);
+        boolean isTeacher = isAdmin || course.teacherId().equals(studentId);
+        if (!isTeacher && assignment.courseItemId() != null
+                && !assessmentRepository.isCourseItemVisibleToStudents(assignment.courseItemId())) {
+            throw new AccessDeniedException("Bài tập hiện đang bị ẩn");
+        }
 
         Optional<SubmissionRow> existing = assessmentRepository.findSubmission(assignmentId, studentId);
         if (existing.isPresent() && "GRADED".equalsIgnoreCase(existing.get().status())) {
@@ -348,6 +374,10 @@ public class CourseAssessmentService {
             fileUrl = uploaded.fileUrl();
             fileName = uploaded.fileName();
             fileExt = uploaded.fileExt();
+            if ("AUDIO".equals(assignment.submissionType())
+                    && (fileExt == null || !AUDIO_EXTENSIONS.contains(fileExt.toUpperCase(Locale.ROOT)))) {
+                throw new BusinessException("Bài tập Kaiwa chỉ chấp nhận tệp âm thanh (MP3, WAV, M4A, WEBM)");
+            }
         }
 
         boolean hasFileNow = fileUrl != null || (existing.isPresent() && existing.get().fileUrl() != null);
@@ -465,8 +495,12 @@ public class CourseAssessmentService {
         CourseRow course = verifyCourseAccess(classroomId, viewerId, isAdmin);
         boolean isTeacherView = isAdmin || course.teacherId().equals(viewerId);
 
-        List<QuizRow> quizzes = assessmentRepository.findQuizzesByClassroom(classroomId);
-        List<AssignmentRow> assignments = assessmentRepository.findAssignmentsByClassroom(classroomId);
+        List<QuizRow> quizzes = isTeacherView
+                ? assessmentRepository.findQuizzesByClassroom(classroomId)
+                : assessmentRepository.findQuizzesByClassroomVisible(classroomId);
+        List<AssignmentRow> assignments = isTeacherView
+                ? assessmentRepository.findAssignmentsByClassroom(classroomId)
+                : assessmentRepository.findAssignmentsByClassroomVisible(classroomId);
         Map<Long, Integer> quizMaxPts = assessmentRepository.findQuizMaxPointsByClassroom(classroomId);
 
         List<GradeColumnDto> columns = new ArrayList<>();
@@ -478,25 +512,20 @@ public class CourseAssessmentService {
             columns.add(new GradeColumnDto("ASSIGNMENT:" + a.id(), "ASSIGNMENT", a.id(), a.title(), a.maxScore(), a.dueAt()));
         }
 
-        List<AttemptRow> bestAttempts = assessmentRepository.findBestAttemptsForClassroom(classroomId);
-        List<SubmissionRow> allSubs = assessmentRepository.findSubmissionsByClassroom(classroomId);
-
-        Map<String, AttemptRow> attemptMap = new HashMap<>();
-        for (AttemptRow a : bestAttempts) {
-            attemptMap.put(a.studentId() + ":" + a.quizId(), a);
-        }
-        Map<String, SubmissionRow> subMap = new HashMap<>();
-        for (SubmissionRow s : allSubs) {
-            subMap.put(s.studentId() + ":" + s.assignmentId(), s);
-        }
-
         if (!isTeacherView) {
+            List<AttemptRow> myAttempts = assessmentRepository.findBestAttemptsForStudent(classroomId, viewerId);
+            List<SubmissionRow> mySubs = assessmentRepository.findSubmissionsForStudent(classroomId, viewerId);
+            Map<Long, AttemptRow> attemptByQuiz = myAttempts.stream()
+                    .collect(Collectors.toMap(AttemptRow::quizId, Function.identity(), (a, b) -> a));
+            Map<Long, SubmissionRow> subByAssign = mySubs.stream()
+                    .collect(Collectors.toMap(SubmissionRow::assignmentId, Function.identity(), (a, b) -> a));
+
             List<StudentGradeItemDto> myItems = new ArrayList<>();
             List<BigDecimal> percents = new ArrayList<>();
 
             for (QuizRow q : quizzes) {
                 int maxPts = Math.max(1, quizMaxPts.getOrDefault(q.id(), 1));
-                AttemptRow att = attemptMap.get(viewerId + ":" + q.id());
+                AttemptRow att = attemptByQuiz.get(q.id());
                 if (att != null) {
                     boolean passed = att.percent().compareTo(BigDecimal.valueOf(q.passScore())) >= 0;
                     myItems.add(new StudentGradeItemDto(
@@ -515,7 +544,7 @@ public class CourseAssessmentService {
             }
 
             for (AssignmentRow a : assignments) {
-                SubmissionRow sub = subMap.get(viewerId + ":" + a.id());
+                SubmissionRow sub = subByAssign.get(a.id());
                 if (sub != null) {
                     BigDecimal pct = sub.score() != null && a.maxScore() > 0
                             ? BigDecimal.valueOf(sub.score() * 100.0 / a.maxScore()).setScale(2, RoundingMode.HALF_UP)
@@ -537,16 +566,24 @@ public class CourseAssessmentService {
             int myCompletion = course.totalItems() > 0
                     ? Math.round(course.completedItems() * 100f / course.totalItems())
                     : 0;
-            int myAttended = assessmentRepository.findEnrolledStudentsWithMetrics(classroomId).stream()
-                    .filter(s -> s.studentId().equals(viewerId))
-                    .mapToInt(EnrolledStudentRow::attendedSessions)
-                    .findFirst()
-                    .orElse(0);
+            int myAttended = assessmentRepository.countStudentAttendedSessions(classroomId, viewerId);
 
             return new CourseGradesDto(
                     classroomId, course.name(), false, columns,
                     myItems, averagePercent(percents), myCompletion, myAttended, List.of()
             );
+        }
+
+        List<AttemptRow> bestAttempts = assessmentRepository.findBestAttemptsForClassroom(classroomId);
+        List<SubmissionRow> allSubs = assessmentRepository.findSubmissionsByClassroom(classroomId);
+
+        Map<String, AttemptRow> attemptMap = new HashMap<>();
+        for (AttemptRow a : bestAttempts) {
+            attemptMap.put(a.studentId() + ":" + a.quizId(), a);
+        }
+        Map<String, SubmissionRow> subMap = new HashMap<>();
+        for (SubmissionRow s : allSubs) {
+            subMap.put(s.studentId() + ":" + s.assignmentId(), s);
         }
 
         // Teacher Matrix View
@@ -609,13 +646,13 @@ public class CourseAssessmentService {
         sb.append('\uFEFF'); // UTF-8 BOM cho Excel tiếng Việt
         sb.append("Học viên,Email,Tiến độ (%),Chuyên cần (buổi),TB (%)");
         for (GradeColumnDto col : grades.columns()) {
-            sb.append(',').append(csvSafe(col.title() + " (/" + col.maxScore() + ")"));
+            sb.append(',').append(CourseSecurityLimits.csvSafe(col.title() + " (/" + col.maxScore() + ")"));
         }
         sb.append('\n');
 
         for (GradeMatrixRowDto row : grades.rows()) {
-            sb.append(csvSafe(row.studentName())).append(',')
-                    .append(csvSafe(row.studentEmail())).append(',')
+            sb.append(CourseSecurityLimits.csvSafe(row.studentName())).append(',')
+                    .append(CourseSecurityLimits.csvSafe(row.studentEmail())).append(',')
                     .append(row.completionPercent()).append(',')
                     .append(row.attendedSessions()).append(',')
                     .append(row.averagePercent() != null ? row.averagePercent() : "");
@@ -623,11 +660,17 @@ public class CourseAssessmentService {
                 Integer sc = row.scores().get(col.key());
                 String st = row.statuses().get(col.key());
                 String cell = sc != null ? String.valueOf(sc) : ("NOT_SUBMITTED".equals(st) ? "" : st);
-                sb.append(',').append(csvSafe(cell));
+                sb.append(',').append(CourseSecurityLimits.csvSafe(cell));
             }
             sb.append('\n');
         }
         return sb.toString();
+    }
+
+    private static boolean shouldRevealQuizFeedback(QuizRow quiz, int attemptsUsed) {
+        if (!quiz.showAnswersAfterSubmit()) return false;
+        if (attemptsUsed >= quiz.maxAttempts()) return true;
+        return quiz.dueAt() != null && OffsetDateTime.now(ZoneOffset.UTC).isAfter(quiz.dueAt());
     }
 
     // --- Helpers ---
@@ -707,17 +750,5 @@ public class CourseAssessmentService {
     private static String trimNullable(String raw, int max) {
         if (raw == null || raw.isBlank()) return null;
         return trimLimit(raw, max);
-    }
-
-    private static String csvSafe(String raw) {
-        if (raw == null) return "";
-        String val = raw;
-        if (!val.isEmpty()) {
-            char c = val.charAt(0);
-            if (c == '=' || c == '+' || c == '-' || c == '@' || c == '\t' || c == '\r') {
-                val = "'" + val;
-            }
-        }
-        return "\"" + val.replace("\"", "\"\"") + "\"";
     }
 }

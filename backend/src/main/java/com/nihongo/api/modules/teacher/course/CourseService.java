@@ -2,6 +2,7 @@ package com.nihongo.api.modules.teacher.course;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
 import com.nihongo.api.modules.teacher.common.CourseSecurityLimits;
 import com.nihongo.api.modules.teacher.course.CourseDtos.*;
@@ -34,6 +35,7 @@ public class CourseService {
     private final CourseRepository courseRepository;
     private final CourseMaterialService materialService;
     private final CourseNotificationHelper notificationHelper;
+    private final SocialRateLimiter rateLimiter;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -60,6 +62,7 @@ public class CourseService {
 
     @Transactional
     public CourseCardDto enrollPublic(Long classroomId, Long studentId, boolean isAdmin) {
+        courseRepository.lockClassroom(classroomId);
         CourseRow course = courseRepository.findCourseById(classroomId, studentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khóa học"));
 
@@ -72,6 +75,9 @@ public class CourseService {
         if (!"PUBLIC".equalsIgnoreCase(course.enrollmentMode())) {
             throw new BusinessException("Khóa học này yêu cầu mã lớp để tham gia");
         }
+        if (course.priceVnd() > 0 && !course.enrolled()) {
+            throw new BusinessException("Khóa học có học phí (" + course.priceVnd() + "đ). Vui lòng thanh toán để đăng ký.");
+        }
         if (!course.enrolled() && course.studentCount() >= course.maxStudents()) {
             throw new BusinessException("Khóa học đã đạt sĩ số tối đa (" + course.maxStudents() + " học viên)");
         }
@@ -81,18 +87,115 @@ public class CourseService {
     }
 
     @Transactional
-    public CourseCardDto enrollByCode(String rawJoinCode, Long studentId, boolean isAdmin) {
-        if (rawJoinCode == null || rawJoinCode.isBlank()) {
-            throw new BusinessException("Vui lòng nhập mã lớp học");
-        }
-        CourseRow course = courseRepository.findCourseByJoinCode(rawJoinCode, studentId)
-                .orElseThrow(() -> new ResourceNotFoundException("Mã lớp không tồn tại hoặc không chính xác"));
+    public CheckoutCourseResponse checkoutAndEnroll(
+            Long classroomId,
+            Long studentId,
+            boolean isAdmin,
+            CheckoutCourseRequest req
+    ) {
+        courseRepository.lockClassroom(classroomId);
+        CourseRow course = courseRepository.findCourseById(classroomId, studentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khóa học"));
 
         if (course.teacherId().equals(studentId)) {
             throw new BusinessException("Bạn đang là giảng viên phụ trách khóa học này");
         }
         if (!"PUBLISHED".equalsIgnoreCase(course.status()) || "CLOSED".equalsIgnoreCase(course.enrollmentMode())) {
             throw new BusinessException("Khóa học hiện đã đóng đăng ký");
+        }
+        if ("CODE_ONLY".equalsIgnoreCase(course.enrollmentMode())) {
+            String supplied = req != null ? req.joinCode() : null;
+            if (supplied == null || !supplied.trim().equalsIgnoreCase(course.joinCode())) {
+                throw new BusinessException("Mã tham gia lớp học không chính xác");
+            }
+        }
+        if (course.enrolled()) {
+            CoursePaymentDto existingPay = courseRepository.findPayment(classroomId, studentId).orElse(null);
+            return new CheckoutCourseResponse("ALREADY_ENROLLED", "Bạn đã đăng ký khóa học này trước đó.", toCardDto(course, studentId, isAdmin), existingPay);
+        }
+        if (course.studentCount() >= course.maxStudents()) {
+            throw new BusinessException("Khóa học đã đạt sĩ số tối đa (" + course.maxStudents() + " học viên)");
+        }
+
+        // Tính học phí & chiết khấu 15% cho hệ thống / 85% cho Giảng viên hoàn toàn ở server-side
+        long amountVnd = Math.max(0L, course.priceVnd());
+        long platformFeeVnd = Math.round(amountVnd * CourseSecurityLimits.PLATFORM_FEE_RATE);
+        long teacherNetVnd = amountVnd - platformFeeVnd;
+        String method = (req != null && req.paymentMethod() != null && !req.paymentMethod().isBlank())
+                ? trimNullable(req.paymentMethod().toUpperCase(Locale.ROOT), 30)
+                : "MOCK";
+
+        CoursePaymentDto paymentDto = null;
+        if (amountVnd > 0) {
+            courseRepository.insertCoursePayment(
+                    classroomId, course.teacherId(), studentId,
+                    amountVnd, 15.0, platformFeeVnd, teacherNetVnd, method
+            );
+            paymentDto = courseRepository.findPayment(classroomId, studentId).orElse(null);
+        }
+
+        courseRepository.upsertEnrollment(classroomId, studentId);
+        CourseRow updated = courseRepository.findCourseById(classroomId, studentId).orElse(course);
+
+        if (amountVnd > 0) {
+            notificationHelper.notifyStudent(
+                    course.teacherId(),
+                    studentId,
+                    CourseNotificationHelper.TYPE_NEW_ENROLLMENT,
+                    "COURSE",
+                    classroomId,
+                    "[" + course.name() + "] Học viên mới đăng ký có phí (+ thực nhận " + String.format("%,d", teacherNetVnd) + "đ sau 15% phí hệ thống)"
+            );
+        }
+
+        String msg = amountVnd > 0
+                ? "Thanh toán học phí thành công! Bạn đã được mở quyền truy cập khóa học."
+                : "Đăng ký khóa học thành công!";
+        return new CheckoutCourseResponse("MOCK", msg, toCardDto(updated, studentId, isAdmin), paymentDto);
+    }
+
+    @Transactional(readOnly = true)
+    public TeacherRevenueSummaryDto getTeacherRevenue(Long teacherId) {
+        List<CourseRevenueBreakdownDto> breakdown = courseRepository.findTeacherCourseRevenueBreakdown(teacherId);
+        List<CoursePaymentDto> recent = courseRepository.findRecentTeacherPayments(teacherId);
+        long gross = 0L;
+        long fee = 0L;
+        long net = 0L;
+        int totalPaid = 0;
+        for (CourseRevenueBreakdownDto c : breakdown) {
+            gross += c.grossVnd();
+            fee += c.platformFeeVnd();
+            net += c.teacherNetVnd();
+            totalPaid += c.paidStudents();
+        }
+        return new TeacherRevenueSummaryDto(gross, fee, net, 15.0, totalPaid, breakdown, recent);
+    }
+
+    @Transactional
+    public CourseCardDto enrollByCode(String rawJoinCode, Long studentId, boolean isAdmin) {
+        if (rawJoinCode == null || rawJoinCode.isBlank()) {
+            throw new BusinessException("Vui lòng nhập mã lớp học");
+        }
+        rateLimiter.checkLimit(
+                "course_join_code",
+                studentId,
+                10,
+                600L,
+                "Bạn đã thử nhập mã lớp quá nhiều lần. Vui lòng thử lại sau 10 phút."
+        );
+        CourseRow found = courseRepository.findCourseByJoinCode(rawJoinCode, studentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Mã lớp không tồn tại hoặc không chính xác"));
+        courseRepository.lockClassroom(found.id());
+        CourseRow course = courseRepository.findCourseById(found.id(), studentId).orElse(found);
+
+        if (course.teacherId().equals(studentId)) {
+            throw new BusinessException("Bạn đang là giảng viên phụ trách khóa học này");
+        }
+        if (!"PUBLISHED".equalsIgnoreCase(course.status()) || "CLOSED".equalsIgnoreCase(course.enrollmentMode())) {
+            throw new BusinessException("Khóa học hiện đã đóng đăng ký");
+        }
+        if (course.priceVnd() > 0 && !course.enrolled()) {
+            throw new BusinessException("Khóa học có học phí (" + course.priceVnd() + "đ). Vui lòng xác nhận thanh toán để tham gia lớp.");
         }
         if (!course.enrolled() && course.studentCount() >= course.maxStudents()) {
             throw new BusinessException("Khóa học đã đủ sĩ số tối đa");
@@ -168,6 +271,12 @@ public class CourseService {
         if (!item.visible() && !isAdmin && !course.teacherId().equals(studentId)) {
             throw new AccessDeniedException("Học liệu hiện đang bị ẩn");
         }
+        if (!isAdmin && !course.teacherId().equals(studentId)) {
+            SectionRow section = courseRepository.findSectionById(item.sectionId()).orElse(null);
+            if (section == null || !section.visible()) {
+                throw new AccessDeniedException("Chương học hiện đang bị ẩn");
+            }
+        }
         courseRepository.setItemCompletion(itemId, studentId, completed);
     }
 
@@ -184,14 +293,16 @@ public class CourseService {
         int maxStudents = req.maxStudents() == null ? 50 : Math.max(1, Math.min(req.maxStudents(), 500));
         String semester = trimNullable(req.semester(), 40);
         String meetUrl = CourseSecurityLimits.validateExternalOrMeetUrl(req.defaultMeetUrl(), "Link phòng học mặc định");
+        long priceVnd = normalizePriceVnd(req.priceVnd(), 0L);
 
         String joinCode = generateUniqueJoinCode(level);
+        // Không fallback courseCode = joinCode để tránh lộ mã tham gia bí mật của lớp CODE_ONLY trên danh mục công khai
         String courseCode = (req.courseCode() != null && !req.courseCode().isBlank())
                 ? trimNullable(req.courseCode(), 40)
-                : joinCode;
+                : null;
 
         Long id = courseRepository.insertCourse(
-                teacherId, name, desc, courseCode, semester, level, theme, mode, status, joinCode, maxStudents, meetUrl
+                teacherId, name, desc, courseCode, semester, level, theme, mode, status, joinCode, maxStudents, meetUrl, priceVnd
         );
 
         // Tạo sẵn Section 1 ("Thông tin chung lớp học") giúp giao diện khóa học mới gọn đẹp ngay lập tức
@@ -226,9 +337,10 @@ public class CourseService {
                 : existing.courseCode();
         String semester = trimNullable(req.semester(), 40);
         String meetUrl = CourseSecurityLimits.validateExternalOrMeetUrl(req.defaultMeetUrl(), "Link phòng học mặc định");
+        long priceVnd = normalizePriceVnd(req.priceVnd(), existing.priceVnd());
 
         courseRepository.updateCourse(
-                classroomId, name, desc, courseCode, semester, level, theme, mode, status, maxStudents, meetUrl
+                classroomId, name, desc, courseCode, semester, level, theme, mode, status, maxStudents, meetUrl, priceVnd
         );
         CourseRow updated = courseRepository.findCourseById(classroomId, actorId).orElse(existing);
         return toCardDto(updated, actorId, isAdmin);
@@ -324,10 +436,16 @@ public class CourseService {
         requireManageCourse(existing.classroomId(), actorId, isAdmin);
 
         ValidatedItem v = validateItemRequest(req, existing.visible());
+        // Bảo toàn linkedEntityId/linkedEntityType cho QUIZ & ASSIGNMENT khi chỉnh sửa tên hoặc ẩn/hiện
+        boolean preserveAssessmentLink = "QUIZ".equals(existing.itemType()) || "ASSIGNMENT".equals(existing.itemType());
+        Long linkedId = preserveAssessmentLink ? existing.linkedEntityId() : v.linkedEntityId();
+        String linkedType = preserveAssessmentLink ? existing.linkedEntityType() : v.linkedEntityType();
+        String effectiveType = preserveAssessmentLink ? existing.itemType() : v.itemType();
+
         courseRepository.updateItem(
-                itemId, v.itemType(), v.title(), v.content(),
+                itemId, effectiveType, v.title(), v.content(),
                 v.fileUrl(), v.fileName(), v.fileExt(), v.fileSizeBytes(),
-                v.externalUrl(), v.linkedEntityId(), v.linkedEntityType(), v.visible()
+                v.externalUrl(), linkedId, linkedType, v.visible()
         );
         ItemRow updated = courseRepository.findItemById(itemId, actorId).orElse(existing);
         return toItemDto(updated);
@@ -458,12 +576,17 @@ public class CourseService {
         boolean isOwner = row.teacherId().equals(viewerId);
         boolean showJoinCode = isOwner || isAdmin || row.enrolled();
         int pct = row.totalItems() > 0 ? (int) Math.round((row.completedItems() * 100.0) / row.totalItems()) : 0;
+        String safeCourseCode = row.courseCode();
+        if (!showJoinCode && safeCourseCode != null && row.joinCode() != null
+                && safeCourseCode.equalsIgnoreCase(row.joinCode())) {
+            safeCourseCode = null;
+        }
 
         return new CourseCardDto(
                 row.id(),
                 row.name(),
                 row.description(),
-                row.courseCode(),
+                safeCourseCode,
                 row.semester(),
                 row.jlptLevel(),
                 row.coverTheme(),
@@ -483,8 +606,20 @@ public class CourseService {
                 row.totalItems(),
                 pct,
                 isOwner,
+                row.priceVnd(),
                 row.createdAt()
         );
+    }
+
+    private static long normalizePriceVnd(Long raw, long fallback) {
+        if (raw == null) return Math.max(0L, fallback);
+        if (raw < 0) {
+            throw new BusinessException("Học phí khóa học không thể âm");
+        }
+        if (raw > CourseSecurityLimits.MAX_COURSE_PRICE_VND) {
+            throw new BusinessException("Học phí tối đa là 50.000.000đ");
+        }
+        return raw;
     }
 
     private CourseItemDto toItemDto(ItemRow r) {
@@ -497,9 +632,13 @@ public class CourseService {
     }
 
     private String generateUniqueJoinCode(String level) {
+        final String alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
         for (int i = 0; i < 10; i++) {
-            int num = 1000 + RANDOM.nextInt(9000);
-            String candidate = "CLASS-" + level + "-" + num;
+            StringBuilder suffix = new StringBuilder(6);
+            for (int j = 0; j < 6; j++) {
+                suffix.append(alphabet.charAt(RANDOM.nextInt(alphabet.length())));
+            }
+            String candidate = "CLASS-" + level + "-" + suffix;
             if (!courseRepository.existsJoinCode(candidate)) {
                 return candidate;
             }

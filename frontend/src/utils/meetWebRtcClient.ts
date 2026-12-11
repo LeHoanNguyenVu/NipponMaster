@@ -79,7 +79,9 @@ export class MeetWebRtcClient {
     ws.onmessage = (evt) => {
       try {
         const msg = JSON.parse(evt.data);
-        this.handleSignal(msg);
+        void this.handleSignal(msg).catch(() => {
+          // Bỏ qua lỗi tín hiệu tạm thời
+        });
       } catch {
         // Bỏ qua frame lỗi
       }
@@ -118,16 +120,23 @@ export class MeetWebRtcClient {
         break;
       }
       case 'OFFER': {
+        if (this.closed) return;
         const pc = this.ensurePeerConnection(msg.fromPeerId);
+        if (pc.signalingState !== 'stable') {
+          await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+        }
         await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+        if (this.closed) return;
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
+        if (this.closed) return;
         this.send({ type: 'ANSWER', targetPeerId: msg.fromPeerId, sdp: answer });
         break;
       }
       case 'ANSWER': {
+        if (this.closed) return;
         const pc = this.pcs.get(msg.fromPeerId);
-        if (pc) {
+        if (pc && pc.signalingState === 'have-local-offer') {
           await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
         }
         break;
@@ -247,9 +256,19 @@ export class MeetWebRtcClient {
     }
   }
 
-  async replaceVideoTrack(newTrack: MediaStreamTrack | null) {
+  setLocalStream(stream: MediaStream | null) {
+    this.localStream = stream;
+  }
+
+  private async replaceTrackByKind(kind: 'video' | 'audio', newTrack: MediaStreamTrack | null) {
+    if (newTrack && !this.localStream) {
+      this.localStream = new MediaStream([newTrack]);
+    }
     for (const [peerId, pc] of this.pcs.entries()) {
-      const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+      const transceiver = pc.getTransceivers().find(
+        (t) => t.sender.track?.kind === kind || t.receiver.track?.kind === kind
+      );
+      const sender = transceiver?.sender ?? pc.getSenders().find((s) => s.track?.kind === kind);
       if (sender) {
         await sender.replaceTrack(newTrack).catch(() => {});
       } else if (newTrack && this.localStream) {
@@ -259,16 +278,12 @@ export class MeetWebRtcClient {
     }
   }
 
+  async replaceVideoTrack(newTrack: MediaStreamTrack | null) {
+    await this.replaceTrackByKind('video', newTrack);
+  }
+
   async replaceAudioTrack(newTrack: MediaStreamTrack | null) {
-    for (const [peerId, pc] of this.pcs.entries()) {
-      const sender = pc.getSenders().find((s) => s.track?.kind === 'audio');
-      if (sender) {
-        await sender.replaceTrack(newTrack).catch(() => {});
-      } else if (newTrack && this.localStream) {
-        pc.addTrack(newTrack, this.localStream);
-        await this.createOfferForPeer(peerId);
-      }
-    }
+    await this.replaceTrackByKind('audio', newTrack);
   }
 
   sendMediaState(micOn: boolean, camOn: boolean, screenSharing: boolean) {

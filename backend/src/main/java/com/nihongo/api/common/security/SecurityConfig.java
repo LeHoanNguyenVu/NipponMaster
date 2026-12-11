@@ -80,6 +80,9 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/ai/rag/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
 
+                        // Không gian Giảng viên: bắt buộc quyền TEACHER hoặc ADMIN
+                        .requestMatchers("/api/v1/teacher/**").hasAnyRole("TEACHER", "ADMIN")
+
                         // Tất cả endpoint còn lại yêu cầu đăng nhập
                         .anyRequest().authenticated()
                 )

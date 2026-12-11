@@ -54,6 +54,8 @@ export default function CourseAssignmentModal({
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const previewUrlRef = useRef<string | null>(null);
 
   // Teacher grading drawer state
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'PENDING' | 'GRADED' | 'NOT_SUBMITTED'>('ALL');
@@ -86,19 +88,35 @@ export default function CourseAssignmentModal({
     loadData();
   }, [loadData]);
 
-  // Cleanup microphone & preview blob on unmount
+  // Chỉ dọn dẹp micro, MediaRecorder và blob URL khi component unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current) window.clearInterval(timerRef.current);
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        try {
+          recorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
       streamRef.current?.getTracks().forEach((t) => t.stop());
-      if (recordedPreviewUrl) URL.revokeObjectURL(recordedPreviewUrl);
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
     };
-  }, [recordedPreviewUrl]);
+  }, []);
 
   const startRecording = async () => {
     setError(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       chunksRef.current = [];
       const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
@@ -109,12 +127,15 @@ export default function CourseAssignmentModal({
         if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
       };
       recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (!mountedRef.current) return;
         const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
         const file = new File([blob], `kaiwa-${Date.now()}.webm`, { type: 'audio/webm' });
         setSelectedFile(file);
-        if (recordedPreviewUrl) URL.revokeObjectURL(recordedPreviewUrl);
-        setRecordedPreviewUrl(URL.createObjectURL(blob));
-        stream.getTracks().forEach((t) => t.stop());
+        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+        const nextUrl = URL.createObjectURL(blob);
+        previewUrlRef.current = nextUrl;
+        setRecordedPreviewUrl(nextUrl);
       };
 
       recorder.start();
@@ -141,10 +162,11 @@ export default function CourseAssignmentModal({
 
   const clearSelectedFile = () => {
     setSelectedFile(null);
-    if (recordedPreviewUrl) {
-      URL.revokeObjectURL(recordedPreviewUrl);
-      setRecordedPreviewUrl(null);
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
     }
+    setRecordedPreviewUrl(null);
   };
 
   const handleStudentSubmit = async (e: React.FormEvent) => {

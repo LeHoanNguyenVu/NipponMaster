@@ -6,6 +6,10 @@ export interface TeacherStats {
   lessonsCreated: number;
   averageRating: number;
   teachingHours: number;
+  grossRevenueVnd?: number;
+  platformFeeVnd?: number;
+  teacherNetRevenueVnd?: number;
+  paidEnrollments?: number;
 }
 
 export interface Classroom {
@@ -17,6 +21,7 @@ export interface Classroom {
   joinCode: string;
   maxStudents: number;
   studentCount: number;
+  priceVnd?: number;
   isActive: boolean;
   createdAt: string;
 }
@@ -35,6 +40,7 @@ export interface CreateClassroomPayload {
   description?: string;
   level?: string;
   maxStudents?: number;
+  priceVnd?: number;
 }
 
 export interface ExamQuestionPayload {

@@ -27,10 +27,10 @@ import { useAuthStore } from './store/useAuthStore';
 import { isBeginnerGraduated } from './utils/beginnerProgressManager';
 import gsap from 'gsap';
 
-export type ScreenType = 'dashboard' | 'courses' | 'meet' | 'kanji' | 'grammar' | 'reading' | 'exams' | 'translation' | 'sensei' | 'pricing' | 'beginner';
+export type ScreenType = 'dashboard' | 'social' | 'courses' | 'meet' | 'kanji' | 'grammar' | 'reading' | 'exams' | 'translation' | 'sensei' | 'pricing' | 'beginner';
 
 const VALID_SCREENS: ReadonlySet<string> = new Set<ScreenType>([
-  'dashboard', 'courses', 'meet', 'kanji', 'grammar', 'reading', 'exams', 'translation', 'sensei', 'pricing', 'beginner',
+  'dashboard', 'social', 'courses', 'meet', 'kanji', 'grammar', 'reading', 'exams', 'translation', 'sensei', 'pricing', 'beginner',
 ]);
 
 function parseScreenFromHash(hash: string): ScreenType | null {
@@ -187,7 +187,7 @@ function AppContent() {
     if (mainRef.current) {
       gsap.fromTo(mainRef.current,
         { opacity: 0, y: 18 },
-        { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out', overwrite: 'auto' }
+        { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out', overwrite: 'auto', clearProps: 'transform' }
       );
     }
   }, [currentScreen, user?.onboardingCompleted]);
@@ -383,6 +383,14 @@ function AppContent() {
             />
           )}
 
+          {currentScreen === 'social' && (
+            <DashboardStudent
+              onStartStudy={() => navigateTo('courses')}
+              onOpenBeginnerCourse={() => navigateTo('courses')}
+              onNavigate={navigateTo}
+              username={user?.username}
+            />
+          )}
           {currentScreen === 'courses' && <CoursesScreen onNavigate={navigateTo} />}
           {currentScreen === 'meet' && <MeetScreen />}
           {!isAdmin && currentScreen === 'exams' && <Exams />}

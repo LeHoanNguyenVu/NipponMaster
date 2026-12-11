@@ -148,6 +148,8 @@ public class ClassScheduleRepository {
                 FROM %s t_src
                 JOIN public.classrooms c ON c.id = t_src.classroom_id
                 LEFT JOIN public.users u ON u.id = c.teacher_id
+                LEFT JOIN public.course_items ci ON ci.id = t_src.course_item_id
+                LEFT JOIN public.course_sections sec ON sec.id = ci.section_id
                 WHERE t_src.due_at IS NOT NULL
                   AND t_src.due_at >= ? AND t_src.due_at <= ?
                 """.formatted(tableName));
@@ -164,10 +166,11 @@ public class ClassScheduleRepository {
 
         if (!isAdmin) {
             if (isTeacher) {
-                sql.append(" AND (c.teacher_id = ? OR EXISTS (SELECT 1 FROM public.classroom_students cs WHERE cs.classroom_id = t_src.classroom_id AND cs.student_id = ? AND COALESCE(cs.status, 'ACTIVE') = 'ACTIVE')) ");
+                sql.append(" AND (c.teacher_id = ? OR ((t_src.course_item_id IS NULL OR (ci.is_visible = TRUE AND sec.is_visible = TRUE)) AND EXISTS (SELECT 1 FROM public.classroom_students cs WHERE cs.classroom_id = t_src.classroom_id AND cs.student_id = ? AND COALESCE(cs.status, 'ACTIVE') = 'ACTIVE'))) ");
                 params.add(userId);
                 params.add(userId);
             } else {
+                sql.append(" AND (t_src.course_item_id IS NULL OR (ci.is_visible = TRUE AND sec.is_visible = TRUE)) ");
                 sql.append(" AND EXISTS (SELECT 1 FROM public.classroom_students cs WHERE cs.classroom_id = t_src.classroom_id AND cs.student_id = ? AND COALESCE(cs.status, 'ACTIVE') = 'ACTIVE') ");
                 params.add(userId);
             }

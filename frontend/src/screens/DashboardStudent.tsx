@@ -109,8 +109,9 @@ export default function DashboardStudent({
   });
 
   // User's strict JLPT Level (STARTER, N5, N4, N3, N2, N1)
+  const isTeacher = (user?.role || '').toLowerCase() === 'teacher';
   const rawLevel = (user?.jlptLevel || stats.jlptLevel || localStorage.getItem('nippon_user_level') || 'STARTER').toUpperCase();
-  const isStarter = rawLevel === 'STARTER';
+  const isStarter = !isTeacher && rawLevel === 'STARTER';
   const normalizedLevelKey = isStarter ? 'STARTER' : rawLevel;
   const [deckVersion, setDeckVersion] = useState<number>(0);
 
@@ -221,7 +222,11 @@ export default function DashboardStudent({
     }
   };
 
-  const levelDisplay = isStarter ? t('dashboard:level.starter', 'Starter Course') : `${rawLevel} Level`;
+  const levelDisplay = isTeacher
+    ? 'Giảng Viên'
+    : isStarter
+      ? t('dashboard:level.starter', 'Starter Course')
+      : `${rawLevel} Level`;
 
   // 10 Cards Daily Deck - Bốc theo thuật toán Spaced Repetition (SRS) & Trọng số cấp độ JLPT:
   // - N5: 100% N5

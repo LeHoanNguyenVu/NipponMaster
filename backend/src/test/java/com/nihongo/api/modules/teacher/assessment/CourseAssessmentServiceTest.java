@@ -51,7 +51,7 @@ class CourseAssessmentServiceTest {
                 id, "Lớp N3 Thực Chiến", "Mô tả", "N3-01", "HK1", "N3", "emerald",
                 "PUBLIC", "PUBLISHED", "CLASS-N3-1111", null,
                 teacherId, "Sensei Yamada", "gv@nippon.local", null,
-                12, 50, enrolled, false, 1, 5, OffsetDateTime.now(ZoneOffset.UTC)
+                12, 50, enrolled, false, 1, 5, 0L, OffsetDateTime.now(ZoneOffset.UTC)
         );
     }
 
@@ -62,6 +62,7 @@ class CourseAssessmentServiceTest {
 
         when(assessmentRepository.findQuizById(10L)).thenReturn(Optional.of(quiz));
         when(courseRepository.findCourseById(1L, 99L)).thenReturn(Optional.of(makeCourse(1L, 5L, true)));
+        when(assessmentRepository.isCourseItemVisibleToStudents(100L)).thenReturn(true);
         when(assessmentRepository.findQuestionsByQuiz(10L)).thenReturn(List.of(q1));
         when(assessmentRepository.findAttempts(10L, 99L)).thenReturn(List.of());
 
@@ -84,6 +85,7 @@ class CourseAssessmentServiceTest {
         QuizRow quiz = new QuizRow(10L, 1L, 100L, "Mini Quiz 1", "Desc", 15, 2, 60, null, true);
         when(assessmentRepository.findQuizById(10L)).thenReturn(Optional.of(quiz));
         when(courseRepository.findCourseById(1L, 99L)).thenReturn(Optional.of(makeCourse(1L, 5L, true)));
+        when(assessmentRepository.isCourseItemVisibleToStudents(100L)).thenReturn(true);
         when(assessmentRepository.countAttempts(10L, 99L)).thenReturn(2);
 
         assertThrows(BusinessException.class, () ->
@@ -93,12 +95,13 @@ class CourseAssessmentServiceTest {
 
     @Test
     void submitQuiz_gradesServerSideAndMarksCourseItemDone() {
-        QuizRow quiz = new QuizRow(10L, 1L, 100L, "Mini Quiz 1", "Desc", 15, 2, 60, null, true);
+        QuizRow quiz = new QuizRow(10L, 1L, 100L, "Mini Quiz 1", "Desc", 15, 1, 60, null, true);
         QuestionRow q1 = new QuestionRow(501L, 10L, "Câu 1?", List.of("A", "B"), 1, "B đúng", 2, 0);
         QuestionRow q2 = new QuestionRow(502L, 10L, "Câu 2?", List.of("X", "Y"), 0, "X đúng", 2, 1);
 
         when(assessmentRepository.findQuizById(10L)).thenReturn(Optional.of(quiz));
         when(courseRepository.findCourseById(1L, 99L)).thenReturn(Optional.of(makeCourse(1L, 5L, true)));
+        when(assessmentRepository.isCourseItemVisibleToStudents(100L)).thenReturn(true);
         when(assessmentRepository.countAttempts(10L, 99L)).thenReturn(0);
         when(assessmentRepository.findQuestionsByQuiz(10L)).thenReturn(List.of(q1, q2));
         when(assessmentRepository.insertQuizAttempt(eq(10L), eq(99L), any(), eq(2), eq(4), eq(new BigDecimal("50.00")), any()))
@@ -123,6 +126,7 @@ class CourseAssessmentServiceTest {
 
         when(assessmentRepository.findAssignmentById(20L)).thenReturn(Optional.of(assignment));
         when(courseRepository.findCourseById(1L, 99L)).thenReturn(Optional.of(makeCourse(1L, 5L, true)));
+        when(assessmentRepository.isCourseItemVisibleToStudents(200L)).thenReturn(true);
         when(assessmentRepository.findSubmission(20L, 99L)).thenReturn(Optional.empty());
         when(assessmentRepository.upsertSubmission(20L, 99L, "Bài làm...", null, null, null, "LATE")).thenReturn(88L);
         when(assessmentRepository.findSubmissionById(88L)).thenReturn(Optional.of(savedRow));

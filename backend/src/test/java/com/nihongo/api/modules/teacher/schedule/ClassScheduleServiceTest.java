@@ -45,7 +45,7 @@ class ClassScheduleServiceTest {
                 id, "Lớp N3", "Desc", "N3-01", "HK1", "N3", "emerald",
                 "PUBLIC", "PUBLISHED", "CLASS-N3-1111", null,
                 teacherId, "Sensei", "gv@nippon.local", null,
-                10, 50, enrolled, false, 0, 0, OffsetDateTime.now()
+                10, 50, enrolled, false, 0, 0, 0L, OffsetDateTime.now()
         );
     }
 

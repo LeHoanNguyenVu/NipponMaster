@@ -61,6 +61,12 @@ class CourseSecurityLimitsTest {
         assertNull(CourseSecurityLimits.validateExternalOrMeetUrl("   ", "Link phòng học"));
         assertEquals("#/meet/nippon-n3-abc123",
                 CourseSecurityLimits.validateExternalOrMeetUrl("#/meet/nippon-n3-abc123", "Link phòng học"));
+        assertEquals("#/reading/42",
+                CourseSecurityLimits.validateExternalOrMeetUrl("#/reading/42", "Đường dẫn liên kết"));
+        assertEquals("#/exams/7",
+                CourseSecurityLimits.validateExternalOrMeetUrl("#/exams/7", "Đường dẫn liên kết"));
+        assertEquals("#/grammar",
+                CourseSecurityLimits.validateExternalOrMeetUrl("#/grammar", "Đường dẫn liên kết"));
         assertEquals("https://meet.google.com/abc-defg-hij",
                 CourseSecurityLimits.validateExternalOrMeetUrl("https://meet.google.com/abc-defg-hij", "Link phòng học"));
 

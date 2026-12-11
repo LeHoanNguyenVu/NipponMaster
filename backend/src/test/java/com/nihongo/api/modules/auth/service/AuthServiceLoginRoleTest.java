@@ -5,6 +5,7 @@ import com.nihongo.api.common.security.JwtBlacklistService;
 import com.nihongo.api.common.security.JwtTokenProvider;
 import com.nihongo.api.modules.auth.dto.AuthResponse;
 import com.nihongo.api.modules.auth.dto.LoginRequest;
+import com.nihongo.api.modules.auth.dto.RegisterRequest;
 import com.nihongo.api.modules.auth.entity.User;
 import com.nihongo.api.modules.auth.repository.UserRepository;
 import com.nihongo.api.modules.subscription.service.SubscriptionService;
@@ -113,5 +114,73 @@ class AuthServiceLoginRoleTest {
 
         BusinessException ex = assertThrows(BusinessException.class, () -> authService.login(req));
         assertEquals("Email hoặc mật khẩu không đúng", ex.getMessage());
+    }
+
+    @Test
+    void registerAsTeacherAssignsTeacherRoleAndSkipsOnboarding() {
+        when(userRepository.existsByEmail("tuan123@gmail.com")).thenReturn(false);
+        when(passwordEncoder.encode("secret123")).thenReturn("encoded");
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User saved = inv.getArgument(0);
+            saved.setId(59L);
+            return saved;
+        });
+        when(jwtTokenProvider.generateToken(59L, "tuan123@gmail.com", "TEACHER")).thenReturn("jwt-teacher");
+
+        RegisterRequest req = new RegisterRequest();
+        req.setFullName("Thầy Tuấn");
+        req.setEmail("tuan123@gmail.com");
+        req.setPassword("secret123");
+        req.setRole("teacher");
+        req.setJlptLevel("N1");
+
+        AuthResponse res = authService.register(req);
+        assertEquals("TEACHER", res.getUser().getRole());
+        assertEquals("N1", res.getUser().getJlptLevel());
+        assertEquals(Boolean.TRUE, res.getUser().getOnboardingCompleted());
+    }
+
+    @Test
+    void registerAsStudentKeepsStudentRoleAndRequiresOnboarding() {
+        when(userRepository.existsByEmail("hocvien@gmail.com")).thenReturn(false);
+        when(passwordEncoder.encode("secret123")).thenReturn("encoded");
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User saved = inv.getArgument(0);
+            saved.setId(60L);
+            return saved;
+        });
+        when(jwtTokenProvider.generateToken(60L, "hocvien@gmail.com", "STUDENT")).thenReturn("jwt-student");
+
+        RegisterRequest req = new RegisterRequest();
+        req.setFullName("Học Viên");
+        req.setEmail("hocvien@gmail.com");
+        req.setPassword("secret123");
+        req.setRole("student");
+
+        AuthResponse res = authService.register(req);
+        assertEquals("STUDENT", res.getUser().getRole());
+        assertEquals("STARTER", res.getUser().getJlptLevel());
+        assertEquals(Boolean.FALSE, res.getUser().getOnboardingCompleted());
+    }
+
+    @Test
+    void registerCannotSelfAssignAdminRole() {
+        when(userRepository.existsByEmail("admin_fake@gmail.com")).thenReturn(false);
+        when(passwordEncoder.encode("secret123")).thenReturn("encoded");
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User saved = inv.getArgument(0);
+            saved.setId(61L);
+            return saved;
+        });
+        when(jwtTokenProvider.generateToken(61L, "admin_fake@gmail.com", "STUDENT")).thenReturn("jwt-student");
+
+        RegisterRequest req = new RegisterRequest();
+        req.setFullName("Hacker");
+        req.setEmail("admin_fake@gmail.com");
+        req.setPassword("secret123");
+        req.setRole("ADMIN");
+
+        AuthResponse res = authService.register(req);
+        assertEquals("STUDENT", res.getUser().getRole());
     }
 }

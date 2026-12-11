@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +32,9 @@ class TeacherAnalyticsServiceTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private JdbcTemplate jdbcTemplate;
 
     @InjectMocks
     private TeacherAnalyticsServiceImpl teacherAnalyticsService;
@@ -61,7 +65,6 @@ class TeacherAnalyticsServiceTest {
         when(classroomRepository.findByTeacherId(1L)).thenReturn(List.of(classroom));
         when(classroomStudentRepository.findByClassroomId(10L))
                 .thenReturn(List.of(ClassroomStudent.builder().classroomId(10L).studentId(100L).build()));
-        when(userRepository.findById(100L)).thenReturn(Optional.of(student));
 
         AnalyticsOverviewResponse overview = teacherAnalyticsService.getAnalyticsOverview(1L);
 

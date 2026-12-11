@@ -36,7 +36,7 @@ export default function MeetScreen() {
   };
 
   if (roomCode) {
-    return <MeetRoomScreen roomCode={roomCode} onExit={handleExit} />;
+    return <MeetRoomScreen key={roomCode} roomCode={roomCode} onExit={handleExit} />;
   }
 
   return <MeetHubScreen onEnterRoom={handleEnterRoom} />;

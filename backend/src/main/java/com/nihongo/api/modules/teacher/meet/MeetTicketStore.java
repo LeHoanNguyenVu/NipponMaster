@@ -28,6 +28,7 @@ public class MeetTicketStore {
 
     // Fallback in-memory khi Redis tạm không khả dụng (chỉ dùng cho 1 node dev)
     private final Map<String, LocalTicket> localFallback = new ConcurrentHashMap<>();
+    private final Map<String, Instant> localBans = new ConcurrentHashMap<>();
 
     public record TicketPayload(
             Long roomId,
@@ -55,9 +56,11 @@ public class MeetTicketStore {
             return ticket;
         } catch (Exception e) {
             log.debug("Redis meet ticket unavailable, using local fallback: {}", e.getMessage());
+            Instant now = Instant.now();
+            localFallback.entrySet().removeIf(entry -> now.isAfter(entry.getValue().expiresAt()));
             localFallback.put(ticket, new LocalTicket(
                     payload,
-                    Instant.now().plusSeconds(CourseSecurityLimits.REDIS_MEET_TICKET_TTL_SECONDS)
+                    now.plusSeconds(CourseSecurityLimits.REDIS_MEET_TICKET_TTL_SECONDS)
             ));
             return ticket;
         }
@@ -92,5 +95,36 @@ public class MeetTicketStore {
             return Optional.empty();
         }
         return Optional.of(local.payload());
+    }
+
+    public void banUser(Long roomId, Long userId) {
+        if (roomId == null || userId == null) return;
+        String key = "meet:kicked:" + roomId + ":" + userId;
+        try {
+            redisTemplate.opsForValue().set(key, "1", Duration.ofHours(6));
+        } catch (Exception e) {
+            Instant now = Instant.now();
+            localBans.entrySet().removeIf(entry -> now.isAfter(entry.getValue()));
+            localBans.put(key, now.plus(Duration.ofHours(6)));
+        }
+    }
+
+    public boolean isBanned(Long roomId, Long userId) {
+        if (roomId == null || userId == null) return false;
+        String key = "meet:kicked:" + roomId + ":" + userId;
+        try {
+            if (Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        Instant exp = localBans.get(key);
+        if (exp != null) {
+            if (Instant.now().isBefore(exp)) {
+                return true;
+            }
+            localBans.remove(key);
+        }
+        return false;
     }
 }

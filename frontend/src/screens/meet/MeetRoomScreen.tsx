@@ -78,22 +78,20 @@ function VideoStreamTile({
 
   return (
     <div className="relative rounded-2xl bg-[#3c4043] overflow-hidden border border-white/10 flex items-center justify-center min-h-[210px] w-full h-full group select-none">
-      {stream && camOn ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted={muted}
-          className={`w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''}`}
-        />
-      ) : (
-        <>
-          {/* Giữ audio stream chạy ngay cả khi tắt camera */}
-          {stream && !muted && <video ref={videoRef} autoPlay playsInline className="hidden" />}
-          <div className="w-20 h-20 rounded-full bg-primary text-white font-serif font-extrabold text-3xl flex items-center justify-center shadow-lg">
-            {initial}
-          </div>
-        </>
+      {/* Giữ cố định 1 phần tử <video> duy nhất để audio không bị ngắt và video không đen khi bật/tắt cam */}
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={muted}
+        className={`w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''} ${
+          stream && camOn ? '' : 'hidden'
+        }`}
+      />
+      {!(stream && camOn) && (
+        <div className="w-20 h-20 rounded-full bg-primary text-white font-serif font-extrabold text-3xl flex items-center justify-center shadow-lg">
+          {initial}
+        </div>
       )}
 
       {/* Top badges */}
@@ -245,15 +243,32 @@ export default function MeetRoomScreen({ roomCode, onExit }: MeetRoomScreenProps
     return () => window.clearInterval(t);
   }, [phase]);
 
+  // Ref giữ trạng thái mic/cam mới nhất cho callback screenTrack.onended tránh stale closure
+  const mediaStateRef = useRef({ micOn, camOn });
+  useEffect(() => {
+    mediaStateRef.current = { micOn, camOn };
+  }, [micOn, camOn]);
+
   const toggleMic = useCallback(async () => {
     let stream = localStreamRef.current;
-    if (!stream && navigator.mediaDevices?.getUserMedia) {
+    if (!stream?.getAudioTracks().length && navigator.mediaDevices?.getUserMedia) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        localStreamRef.current = stream;
-        setLocalStream(stream);
-        const audioTrack = stream.getAudioTracks()[0] ?? null;
-        await clientRef.current?.replaceAudioTrack(audioTrack);
+        const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const audioTrack = audioStream.getAudioTracks()[0] ?? null;
+        if (audioTrack) {
+          if (stream) {
+            stream.addTrack(audioTrack);
+          } else {
+            stream = audioStream;
+            localStreamRef.current = stream;
+          }
+          clientRef.current?.setLocalStream(stream);
+          setLocalStream(new MediaStream(stream.getTracks()));
+          await clientRef.current?.replaceAudioTrack(audioTrack);
+        }
+        setMicOn(true);
+        clientRef.current?.sendMediaState(true, camOn, screenSharing);
+        return;
       } catch {
         setBannerNotice('Không thể bật Micro (kiểm tra quyền truy cập thiết bị).');
         return;
@@ -279,6 +294,7 @@ export default function MeetRoomScreen({ roomCode, onExit }: MeetRoomScreenProps
           stream = camStream;
           localStreamRef.current = stream;
         }
+        clientRef.current?.setLocalStream(stream);
         setLocalStream(new MediaStream(stream.getTracks()));
         await clientRef.current?.replaceVideoTrack(vTrack);
         setCamOn(true);
@@ -338,10 +354,11 @@ export default function MeetRoomScreen({ roomCode, onExit }: MeetRoomScreenProps
       screenTrack.onended = () => {
         screenStreamRef.current = null;
         const camTrack = localStreamRef.current?.getVideoTracks()[0] ?? null;
-        clientRef.current?.replaceVideoTrack(camTrack);
+        void clientRef.current?.replaceVideoTrack(camTrack);
         setLocalStream(localStreamRef.current ? new MediaStream(localStreamRef.current.getTracks()) : null);
         setScreenSharing(false);
-        clientRef.current?.sendMediaState(micOn, camOn, false);
+        const { micOn: latestMic, camOn: latestCam } = mediaStateRef.current;
+        clientRef.current?.sendMediaState(latestMic, latestCam, false);
       };
     } catch {
       // User cancelled share picker

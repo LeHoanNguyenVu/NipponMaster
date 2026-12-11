@@ -1,11 +1,13 @@
 package com.nihongo.api.modules.teacher.meet;
 
 import com.nihongo.api.common.exception.BusinessException;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
 import com.nihongo.api.modules.teacher.course.CourseRepository;
 import com.nihongo.api.modules.teacher.meet.MeetRepository.RoomRow;
 import com.nihongo.api.modules.teacher.meet.MeetRepository.UserProfileRow;
 import com.nihongo.api.modules.teacher.meet.MeetTicketStore.TicketPayload;
+import com.nihongo.api.modules.teacher.schedule.ClassScheduleRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -32,6 +34,9 @@ class MeetServiceTest {
     private CourseRepository courseRepository;
 
     @Mock
+    private ClassScheduleRepository scheduleRepository;
+
+    @Mock
     private StringRedisTemplate redisTemplate;
 
     @Mock
@@ -39,6 +44,9 @@ class MeetServiceTest {
 
     @Mock
     private CourseNotificationHelper notificationHelper;
+
+    @Mock
+    private SocialRateLimiter rateLimiter;
 
     private MeetTicketStore ticketStore;
     private BCryptPasswordEncoder encoder;
@@ -48,7 +56,10 @@ class MeetServiceTest {
     void setUp() {
         ticketStore = new MeetTicketStore(redisTemplate);
         encoder = new BCryptPasswordEncoder();
-        service = new MeetService(meetRepository, courseRepository, ticketStore, signalingHandler, encoder, notificationHelper);
+        service = new MeetService(
+                meetRepository, courseRepository, scheduleRepository, ticketStore,
+                signalingHandler, encoder, notificationHelper, rateLimiter
+        );
     }
 
     private RoomRow makeRoom(String code, Long hostId, Long classroomId, String accessMode, String passcodeHash, String status) {

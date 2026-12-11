@@ -33,6 +33,7 @@ export interface CourseCard {
   totalItems: number;
   progressPercent: number;
   isOwner: boolean;
+  priceVnd: number;
   createdAt?: string | null;
 }
 
@@ -113,6 +114,50 @@ export interface UpsertCoursePayload {
   status?: string;
   maxStudents?: number;
   defaultMeetUrl?: string;
+  priceVnd?: number;
+}
+
+export interface CoursePaymentRecord {
+  id: number;
+  classroomId: number;
+  classroomName: string;
+  studentId: number;
+  studentName: string;
+  studentEmail?: string | null;
+  amountVnd: number;
+  platformFeeRate: number;
+  platformFeeVnd: number;
+  teacherNetVnd: number;
+  paymentMethod: string;
+  status: string;
+  createdAt?: string | null;
+}
+
+export interface CourseRevenueBreakdown {
+  classroomId: number;
+  classroomName: string;
+  priceVnd: number;
+  paidStudents: number;
+  grossVnd: number;
+  platformFeeVnd: number;
+  teacherNetVnd: number;
+}
+
+export interface TeacherRevenueSummary {
+  grossRevenueVnd: number;
+  platformFeeVnd: number;
+  teacherNetRevenueVnd: number;
+  platformFeeRate: number;
+  totalPaidEnrollments: number;
+  courses: CourseRevenueBreakdown[];
+  recentPayments: CoursePaymentRecord[];
+}
+
+export interface CheckoutCourseResponse {
+  mode: string;
+  message: string;
+  course: CourseCard;
+  payment?: CoursePaymentRecord | null;
 }
 
 export interface UpsertSectionPayload {
@@ -157,6 +202,19 @@ export const courseApi = {
   async enrollPublic(classroomId: number): Promise<CourseCard> {
     const res = await axiosClient.post(`/courses/${classroomId}/enroll`);
     return unwrap<CourseCard>(res);
+  },
+
+  async checkoutCourse(
+    classroomId: number,
+    payload?: { joinCode?: string; paymentMethod?: string }
+  ): Promise<CheckoutCourseResponse> {
+    const res = await axiosClient.post(`/courses/${classroomId}/checkout`, payload || {});
+    return unwrap<CheckoutCourseResponse>(res);
+  },
+
+  async getTeacherRevenue(): Promise<TeacherRevenueSummary> {
+    const res = await axiosClient.get('/teacher/revenue');
+    return unwrap<TeacherRevenueSummary>(res);
   },
 
   async enrollByCode(joinCode: string): Promise<CourseCard> {

@@ -96,13 +96,19 @@ public class MeetRepository {
         return jdbc.query(
                 BASE_ROOM_SELECT + """
                         WHERE r.status = 'LIVE'
-                          AND (r.classroom_id IS NULL OR EXISTS (
-                              SELECT 1 FROM public.classroom_students cs
-                              WHERE cs.classroom_id = r.classroom_id AND cs.student_id = ? AND COALESCE(cs.status, 'ACTIVE') = 'ACTIVE'
-                          ))
+                          AND (
+                              EXISTS (
+                                  SELECT 1 FROM public.classroom_students cs
+                                  WHERE cs.classroom_id = r.classroom_id AND cs.student_id = ? AND COALESCE(cs.status, 'ACTIVE') = 'ACTIVE'
+                              )
+                              OR EXISTS (
+                                  SELECT 1 FROM public.meeting_participants mp
+                                  WHERE mp.room_id = r.id AND mp.user_id = ?
+                              )
+                          )
                         ORDER BY r.created_at DESC LIMIT 30
                         """,
-                ROOM_MAPPER, userId
+                ROOM_MAPPER, userId, userId
         );
     }
 
@@ -284,9 +290,26 @@ public class MeetRepository {
         ), roomId);
     }
 
+    public boolean hasParticipated(Long roomId, Long userId) {
+        Integer cnt = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM public.meeting_participants WHERE room_id = ? AND user_id = ?",
+                Integer.class, roomId, userId
+        );
+        return cnt != null && cnt > 0;
+    }
+
+    public String findRoomStatus(Long roomId) {
+        List<String> list = jdbc.query(
+                "SELECT status FROM public.meeting_rooms WHERE id = ?",
+                (rs, i) -> rs.getString("status"),
+                roomId
+        );
+        return list.isEmpty() ? null : list.get(0);
+    }
+
     public Optional<UserProfileRow> findUserProfile(Long userId) {
         List<UserProfileRow> list = jdbc.query(
-                "SELECT id, full_name, avatar_url FROM public.users WHERE id = ?",
+                "SELECT id, COALESCE(full_name, 'Người tham gia') AS full_name, avatar_url FROM public.users WHERE id = ?",
                 (rs, i) -> new UserProfileRow(rs.getLong("id"), rs.getString("full_name"), rs.getString("avatar_url")),
                 userId
         );

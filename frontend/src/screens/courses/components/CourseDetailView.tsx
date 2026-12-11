@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowLeft,
@@ -44,11 +45,12 @@ import {
 import { useAuthStore } from '../../../store/useAuthStore';
 import MiniCalendarWidget from '../../../components/calendar/MiniCalendarWidget';
 import ScheduleEditorModal from '../../../components/calendar/ScheduleEditorModal';
-import { COVER_THEMES, formatCourseDisplayTitle } from './CoursesHub';
+import { COVER_THEMES, formatCourseDisplayTitle, formatCoursePrice } from './CoursesHub';
 import CourseItemEditorModal from './CourseItemEditorModal';
 import CourseQuizPlayerModal from './CourseQuizPlayerModal';
 import CourseAssignmentModal from './CourseAssignmentModal';
 import CourseGradesTab from './CourseGradesTab';
+import CourseAnalyticsPanel from './CourseAnalyticsPanel';
 
 interface CourseDetailViewProps {
   courseId: number;
@@ -361,6 +363,7 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
       status: c.status,
       maxStudents: c.maxStudents,
       defaultMeetUrl: c.defaultMeetUrl || '',
+      priceVnd: c.priceVnd ?? 0,
     });
     setShowSettingsModal(true);
   };
@@ -1025,6 +1028,12 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                       {course.studentCount}/{course.maxStudents} học viên
                     </strong>
                   </div>
+                  <div className="flex justify-between gap-2">
+                    <span>Học phí:</span>
+                    <strong className={(course.priceVnd || 0) > 0 ? 'text-amber-700' : 'text-emerald-700'}>
+                      {formatCoursePrice(course.priceVnd)}
+                    </strong>
+                  </div>
                 </div>
 
                 {course.joinCode && (
@@ -1128,6 +1137,7 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
             ) : (
               <div className="space-y-3">
                 {courseEvents.map((ev) => {
+                  const isDeadline = ev.eventType === 'ASSIGNMENT_DUE' || ev.eventType === 'QUIZ_DUE';
                   const d = new Date(ev.startTime);
                   const dateLabel = d.toLocaleDateString('vi-VN', {
                     weekday: 'long',
@@ -1137,15 +1147,30 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                   });
                   return (
                     <div
-                      key={ev.id}
+                      key={`${ev.eventType}-${ev.id}`}
                       className="p-4 rounded-xl border border-outline-variant/50 bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           <span className="font-extrabold text-primary capitalize">{dateLabel}</span>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary font-bold">
-                            <Clock size={12} /> {formatEventTimeRange(ev.startTime, ev.endTime)}
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold ${
+                            isDeadline ? 'bg-amber-500/15 text-amber-800' : 'bg-primary/10 text-primary'
+                          }`}>
+                            <Clock size={12} />{' '}
+                            {isDeadline
+                              ? `Hạn chót ${d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })}`
+                              : formatEventTimeRange(ev.startTime, ev.endTime)}
                           </span>
+                          {ev.eventType === 'ASSIGNMENT_DUE' && (
+                            <span className="px-2 py-0.5 rounded bg-orange-500/15 text-orange-800 font-bold text-[10px]">
+                              HẠN BÀI TẬP
+                            </span>
+                          )}
+                          {ev.eventType === 'QUIZ_DUE' && (
+                            <span className="px-2 py-0.5 rounded bg-violet-500/15 text-violet-800 font-bold text-[10px]">
+                              HẠN QUIZ
+                            </span>
+                          )}
                           {ev.status === 'CANCELLED' && (
                             <span className="px-2 py-0.5 rounded bg-error/15 text-error font-bold text-[10px]">
                               ĐÃ HỦY
@@ -1163,7 +1188,18 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        {ev.meetingRoomCode ? (
+                        {isDeadline ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (ev.eventType === 'QUIZ_DUE') setActiveQuizId(ev.id);
+                              else setActiveAssignmentId(ev.id);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold cursor-pointer hover:opacity-95"
+                          >
+                            {ev.eventType === 'QUIZ_DUE' ? 'Mở Quiz →' : 'Mở Bài tập →'}
+                          </button>
+                        ) : ev.meetingRoomCode ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -1176,7 +1212,7 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                         ) : ev.meetingUrl ? (
                           <a
                             href={ev.meetingUrl}
-                            target="_blank"
+                            target={ev.meetingUrl.startsWith('#/') ? undefined : '_blank'}
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold"
                           >
@@ -1186,7 +1222,7 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                           <span className="text-xs italic text-outline px-2">Chưa gắn link</span>
                         )}
 
-                        {canManage && !previewAsStudent && (
+                        {canManage && !previewAsStudent && !isDeadline && (
                           <>
                             <button
                               type="button"
@@ -1228,7 +1264,10 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
         )}
 
         {activeTab === 'participants' && canManage && !previewAsStudent && (
-          <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-5 md:p-6 space-y-5">
+          <div className="space-y-5">
+            <CourseAnalyticsPanel classroomId={courseId} />
+
+            <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-5 md:p-6 space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-outline-variant/40">
               <div>
                 <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2">
@@ -1314,20 +1353,22 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
               </div>
             )}
           </div>
+          </div>
         )}
       </div>
 
       {/* Modal: Create/Edit Section */}
-      {sectionModal.open && (
-        <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => !savingSection && setSectionModal({ open: false })}
-        >
-          <form
-            onSubmit={handleSaveSection}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl p-6 space-y-4"
+      {sectionModal.open &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !savingSection && setSectionModal({ open: false })}
           >
+            <form
+              onSubmit={handleSaveSection}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl p-6 space-y-4"
+            >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold text-on-surface">
                 {sectionModal.editing ? 'Chỉnh sửa chương/phần' : 'Thêm chương/phần mới'}
@@ -1386,7 +1427,8 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Modal: Create/Edit Course Item */}
@@ -1405,23 +1447,24 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
       )}
 
       {/* Modal: Edit Course Settings */}
-      {showSettingsModal && settingsForm && (
-        <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => !savingSettings && setShowSettingsModal(false)}
-        >
-          <form
-            onSubmit={handleSaveCourseSettings}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl p-6 space-y-4 my-8"
+      {showSettingsModal && settingsForm &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !savingSettings && setShowSettingsModal(false)}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-extrabold text-on-surface">Cài đặt khóa học</h3>
-              <button type="button" onClick={() => setShowSettingsModal(false)} className="text-outline cursor-pointer">
-                <X size={18} />
-              </button>
-            </div>
-            <div className="space-y-3">
+            <form
+              onSubmit={handleSaveCourseSettings}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl overflow-hidden"
+            >
+              <div className="px-6 py-4 border-b border-outline-variant/40 flex items-center justify-between shrink-0">
+                <h3 className="text-base font-extrabold text-on-surface">Cài đặt khóa học</h3>
+                <button type="button" onClick={() => setShowSettingsModal(false)} className="text-outline cursor-pointer">
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="p-6 space-y-3 overflow-y-auto flex-1">
               <div>
                 <label className="block text-xs font-bold text-on-surface mb-1">Tên khóa học *</label>
                 <input
@@ -1506,6 +1549,38 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                   ))}
                 </div>
               </div>
+              <div className="p-3 rounded-xl bg-amber-500/8 border border-amber-500/25 space-y-1.5">
+                <label className="block text-xs font-bold text-on-surface">
+                  Học phí khóa học (VNĐ — 0 nếu miễn phí)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50000000}
+                  step={10000}
+                  value={settingsForm.priceVnd ?? 0}
+                  onChange={(e) =>
+                    setSettingsForm({ ...settingsForm, priceVnd: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm font-bold text-on-surface"
+                />
+                {(settingsForm.priceVnd || 0) > 0 && (
+                  <div className="text-[11px] text-on-surface-variant flex justify-between">
+                    <span>
+                      Hệ thống (15%):{' '}
+                      <strong className="text-rose-700">
+                        {Math.round((settingsForm.priceVnd || 0) * 0.15).toLocaleString('vi-VN')}đ
+                      </strong>
+                    </span>
+                    <span>
+                      GV nhận (85%):{' '}
+                      <strong className="text-emerald-700">
+                        {((settingsForm.priceVnd || 0) - Math.round((settingsForm.priceVnd || 0) * 0.15)).toLocaleString('vi-VN')}đ
+                      </strong>
+                    </span>
+                  </div>
+                )}
+              </div>
               <div>
                 <label className="block text-xs font-bold text-on-surface mb-1">Link phòng học mặc định</label>
                 <input
@@ -1526,7 +1601,7 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-outline-variant/40">
+            <div className="px-6 py-4 flex justify-end gap-2 border-t border-outline-variant/40 bg-surface-container-low/40 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowSettingsModal(false)}
@@ -1543,7 +1618,8 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
 
       {scheduleEditor.open && (

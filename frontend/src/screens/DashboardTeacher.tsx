@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Users, TrendingUp, PlusCircle,
   UserPlus, Copy, Check, Sparkles,
-  GraduationCap, FileText, BookOpen, Star,
-  Languages, Shapes, BookType, ShieldCheck, Video
+  GraduationCap, FileText, BookOpen,
+  Languages, Shapes, BookType, ShieldCheck, Video, Globe, Wallet
 } from 'lucide-react';
 import ExamBuilderStudio from './ExamBuilderStudio';
 import ContentCmsStudio from './teacher/ContentCmsStudio';
@@ -14,6 +15,7 @@ import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { teacherApi, type TeacherStats, type Classroom, type ClassroomStudent } from '../api/teacherApi';
+import { courseApi, type TeacherRevenueSummary } from '../api/courseApi';
 import gsap from 'gsap';
 
 interface DashboardTeacherProps {
@@ -31,6 +33,7 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
   const [examSearch, setExamSearch] = useState('');
   const [examLevelFilter, setExamLevelFilter] = useState<string>('ALL');
   const [stats, setStats] = useState<TeacherStats | null>(null);
+  const [revenue, setRevenue] = useState<TeacherRevenueSummary | null>(null);
   const [classes, setClasses] = useState<Classroom[]>([]);
   const [loading, setLoading] = useState(true);
   const [notification, setNotification] = useState<string | null>(null);
@@ -40,6 +43,7 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
   const [newClassName, setNewClassName] = useState('');
   const [newClassDesc, setNewClassDesc] = useState('');
   const [newClassLevel, setNewClassLevel] = useState('N5');
+  const [newClassPriceVnd, setNewClassPriceVnd] = useState(0);
   const [selectedClassId, setSelectedClassId] = useState<number | null>(null);
   const [studentsInSelectedClass, setStudentsInSelectedClass] = useState<ClassroomStudent[]>([]);
   const [newStudentEmail, setNewStudentEmail] = useState('');
@@ -48,12 +52,14 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
   const fetchTeacherData = async () => {
     setLoading(true);
     try {
-      const [statsData, classesData, examsData] = await Promise.all([
+      const [statsData, classesData, examsData, revData] = await Promise.all([
         teacherApi.getStats().catch(() => null),
         teacherApi.getClasses().catch(() => []),
         teacherApi.getExams().catch(() => []),
+        courseApi.getTeacherRevenue().catch(() => null),
       ]);
       if (statsData) setStats(statsData);
+      if (revData) setRevenue(revData);
       setClasses(classesData || []);
       setExamList(examsData || []);
       if (classesData.length > 0 && !selectedClassId) {
@@ -107,9 +113,11 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
         name: newClassName,
         description: newClassDesc,
         level: newClassLevel,
+        priceVnd: Math.max(0, Number(newClassPriceVnd) || 0),
       });
       setNewClassName('');
       setNewClassDesc('');
+      setNewClassPriceVnd(0);
       setShowCreateClassModal(false);
       fetchTeacherData();
     } catch (err: any) {
@@ -143,6 +151,14 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
               <GraduationCap size={16} />
               Không gian Giảng viên
             </div>
+            <button
+              type="button"
+              onClick={() => { window.location.hash = '#/social'; }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 bg-surface-container-low border border-outline-variant text-on-surface hover:border-primary hover:text-primary rounded-full text-xs font-bold cursor-pointer shadow-2xs"
+            >
+              <Globe size={14} />
+              Bảng tin cộng đồng
+            </button>
             <button
               type="button"
               onClick={() => { window.location.hash = '#/meet'; }}
@@ -203,20 +219,45 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
       {/* TAB 1: OVERVIEW & STATS */}
       {activeTab === 'overview' && (
         <div className="space-y-8 gsap-fade-tab">
-          {/* Quick Stats Grid */}
+          {/* Quick Stats Grid — 100% Real Data */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {[
-              { label: 'Tổng lớp học', value: stats?.totalClasses ?? classes.length, icon: Users, color: 'text-primary' },
-              { label: 'Tổng học viên', value: stats?.totalStudents ?? 48, icon: GraduationCap, color: 'text-secondary' },
-              { label: 'Bài học đã soạn', value: stats?.lessonsCreated ?? 12, icon: BookOpen, color: 'text-tertiary' },
-              { label: 'Đánh giá giảng dạy', value: `${stats?.averageRating ?? 4.8}/5 ⭐`, icon: Star, color: 'text-amber-500' },
+              {
+                label: 'Tổng lớp học',
+                value: String(stats?.totalClasses ?? classes.length),
+                sub: 'Lớp đang phụ trách',
+                icon: Users,
+                color: 'text-primary',
+              },
+              {
+                label: 'Tổng học viên',
+                value: String(stats?.totalStudents ?? 0),
+                sub: 'Đang theo học thực tế',
+                icon: GraduationCap,
+                color: 'text-secondary',
+              },
+              {
+                label: 'Học liệu đã soạn',
+                value: String(stats?.lessonsCreated ?? 0),
+                sub: `${stats?.teachingHours ?? 0} giờ đã lên lịch`,
+                icon: BookOpen,
+                color: 'text-tertiary',
+              },
+              {
+                label: 'Doanh thu thực nhận (85%)',
+                value: `${(stats?.teacherNetRevenueVnd ?? revenue?.teacherNetRevenueVnd ?? 0).toLocaleString('vi-VN')}đ`,
+                sub: `Tổng thu ${(stats?.grossRevenueVnd ?? revenue?.grossRevenueVnd ?? 0).toLocaleString('vi-VN')}đ • Phí 15%: ${(stats?.platformFeeVnd ?? revenue?.platformFeeVnd ?? 0).toLocaleString('vi-VN')}đ`,
+                icon: Wallet,
+                color: 'text-emerald-600',
+              },
             ].map((stat, i) => (
-              <Card key={i} className="p-5 flex flex-col gap-3">
+              <Card key={i} className="p-5 flex flex-col gap-2">
                 <div className="flex justify-between items-start">
                   <span className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider">{stat.label}</span>
                   <stat.icon size={20} className={stat.color} />
                 </div>
-                <div className="text-3xl font-bold text-on-surface">{stat.value}</div>
+                <div className="text-2xl md:text-3xl font-bold text-on-surface">{stat.value}</div>
+                <div className="text-[11px] text-on-surface-variant">{stat.sub}</div>
               </Card>
             ))}
           </div>
@@ -246,8 +287,19 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                   {classes.map(c => (
                     <div key={c.id} className="p-4 rounded-2xl bg-surface-container-low border border-outline-variant/60 flex flex-col justify-between gap-3">
                       <div>
-                        <div className="flex justify-between items-start mb-2">
-                          <Badge variant="crimson">{c.level}</Badge>
+                        <div className="flex justify-between items-start mb-2 gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Badge variant="crimson">{c.level}</Badge>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                (c.priceVnd || 0) > 0
+                                  ? 'bg-amber-500/15 text-amber-800'
+                                  : 'bg-emerald-500/15 text-emerald-700'
+                              }`}
+                            >
+                              {(c.priceVnd || 0) > 0 ? `${(c.priceVnd || 0).toLocaleString('vi-VN')}đ` : 'Miễn phí'}
+                            </span>
+                          </div>
                           <span className="text-xs text-on-surface-variant font-medium">{c.studentCount} học viên</span>
                         </div>
                         <h3 className="font-bold text-on-surface text-lg">{c.name}</h3>
@@ -272,6 +324,52 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* Doanh thu thực tế theo khóa học (85% Giảng viên / 15% Hệ thống) */}
+              {revenue && (
+                <div className="pt-5 border-t border-outline-variant/50 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-extrabold text-on-surface flex items-center gap-2">
+                      <Wallet size={16} className="text-emerald-600" />
+                      Doanh thu khóa học (Chia 85% Giảng viên / 15% Hệ thống)
+                    </h3>
+                    <span className="text-xs text-on-surface-variant">
+                      {revenue.totalPaidEnrollments} lượt đăng ký trả phí
+                    </span>
+                  </div>
+
+                  {revenue.recentPayments.length === 0 ? (
+                    <p className="text-xs text-outline italic">
+                      Chưa có giao dịch thanh toán khóa học nào. Đặt học phí &gt; 0đ khi tạo lớp để mở đăng ký trả phí.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-outline-variant/40 text-on-surface-variant text-[11px]">
+                            <th className="py-2 pr-3">Học viên</th>
+                            <th className="py-2 pr-3">Khóa học</th>
+                            <th className="py-2 pr-3 text-right">Học phí</th>
+                            <th className="py-2 pr-3 text-right">Hệ thống (15%)</th>
+                            <th className="py-2 text-right">Thực nhận (85%)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-outline-variant/30">
+                          {revenue.recentPayments.slice(0, 8).map((p) => (
+                            <tr key={p.id}>
+                              <td className="py-2 pr-3 font-semibold text-on-surface">{p.studentName}</td>
+                              <td className="py-2 pr-3 text-on-surface-variant">{p.classroomName}</td>
+                              <td className="py-2 pr-3 text-right font-semibold">{p.amountVnd.toLocaleString('vi-VN')}đ</td>
+                              <td className="py-2 pr-3 text-right text-rose-700">-{p.platformFeeVnd.toLocaleString('vi-VN')}đ</td>
+                              <td className="py-2 text-right font-extrabold text-emerald-700">+{p.teacherNetVnd.toLocaleString('vi-VN')}đ</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -579,33 +677,61 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
       )}
 
       {/* Modal Create Classroom */}
-      {showCreateClassModal && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-3xl p-6 max-w-md w-full border border-outline-variant space-y-6 shadow-2xl">
-            <h3 className="text-xl font-bold text-on-surface">Tạo Lớp học mới</h3>
-            <form onSubmit={handleCreateClass} className="space-y-4">
-              <div>
-                <label className="text-xs font-bold text-on-surface mb-1 block">Tên lớp học *</label>
-                <Input placeholder="Ví dụ: Luyện thi JLPT N5 K48" value={newClassName} onChange={e => setNewClassName(e.target.value)} required />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-on-surface mb-1 block">Mô tả ngắn</label>
-                <Input placeholder="Ví dụ: Lớp cấp tốc dành cho người mới bắt đầu..." value={newClassDesc} onChange={e => setNewClassDesc(e.target.value)} />
-              </div>
-              <div>
-                <label className="text-xs font-bold text-on-surface mb-1 block">Cấp độ mục tiêu</label>
-                <select className="w-full p-2.5 rounded-xl border border-outline-variant bg-surface text-sm font-bold" value={newClassLevel} onChange={e => setNewClassLevel(e.target.value)}>
-                  {['N5', 'N4', 'N3', 'N2', 'N1'].map(l => <option key={l} value={l}>{l}</option>)}
-                </select>
-              </div>
-              <div className="flex gap-3 pt-2">
-                <Button type="button" variant="secondary" className="flex-1" onClick={() => setShowCreateClassModal(false)}>Hủy</Button>
-                <Button type="submit" variant="primary" className="flex-1">Tạo ngay</Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {showCreateClassModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs z-[100] flex items-center justify-center p-4"
+            onClick={() => setShowCreateClassModal(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-surface rounded-3xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto border border-outline-variant space-y-5 shadow-2xl"
+            >
+              <h3 className="text-xl font-bold text-on-surface">Tạo Lớp học mới</h3>
+              <form onSubmit={handleCreateClass} className="space-y-4">
+                <div>
+                  <label className="text-xs font-bold text-on-surface mb-1 block">Tên lớp học *</label>
+                  <Input placeholder="Ví dụ: Luyện thi JLPT N5 K48" value={newClassName} onChange={e => setNewClassName(e.target.value)} required />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-on-surface mb-1 block">Mô tả ngắn</label>
+                  <Input placeholder="Ví dụ: Lớp cấp tốc dành cho người mới bắt đầu..." value={newClassDesc} onChange={e => setNewClassDesc(e.target.value)} />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-on-surface mb-1 block">Cấp độ mục tiêu</label>
+                  <select className="w-full p-2.5 rounded-xl border border-outline-variant bg-surface text-sm font-bold" value={newClassLevel} onChange={e => setNewClassLevel(e.target.value)}>
+                    {['N5', 'N4', 'N3', 'N2', 'N1'].map(l => <option key={l} value={l}>{l}</option>)}
+                  </select>
+                </div>
+                <div className="p-3 rounded-xl bg-amber-500/8 border border-amber-500/25 space-y-1.5">
+                  <label className="text-xs font-bold text-on-surface block">Học phí khóa học (VNĐ — 0 nếu miễn phí)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50000000}
+                    step={10000}
+                    value={newClassPriceVnd}
+                    onChange={(e) => setNewClassPriceVnd(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm font-bold text-on-surface"
+                  />
+                  {newClassPriceVnd > 0 ? (
+                    <div className="text-[11px] text-on-surface-variant flex justify-between">
+                      <span>Hệ thống (15%): <strong className="text-rose-700">{Math.round(newClassPriceVnd * 0.15).toLocaleString('vi-VN')}đ</strong></span>
+                      <span>GV nhận (85%): <strong className="text-emerald-700">{(newClassPriceVnd - Math.round(newClassPriceVnd * 0.15)).toLocaleString('vi-VN')}đ</strong></span>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-emerald-700 font-semibold">Khóa học miễn phí</div>
+                  )}
+                </div>
+                <div className="flex gap-3 pt-2">
+                  <Button type="button" variant="secondary" className="flex-1" onClick={() => setShowCreateClassModal(false)}>Hủy</Button>
+                  <Button type="submit" variant="primary" className="flex-1">Tạo ngay</Button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

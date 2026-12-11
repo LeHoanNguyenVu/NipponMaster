@@ -194,6 +194,45 @@ public class CourseAssessmentRepository {
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
     }
 
+    public void acquireQuizSubmitLock(Long quizId, Long studentId) {
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtext(?))", rs -> {}, "quiz_submit:" + quizId + ":" + studentId);
+    }
+
+    public boolean isCourseItemVisibleToStudents(Long courseItemId) {
+        if (courseItemId == null) return true;
+        Integer cnt = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM public.course_items ci
+                JOIN public.course_sections cs ON cs.id = ci.section_id
+                WHERE ci.id = ? AND ci.is_visible = TRUE AND cs.is_visible = TRUE
+                """, Integer.class, courseItemId);
+        return cnt != null && cnt > 0;
+    }
+
+    public List<QuizRow> findQuizzesByClassroomVisible(Long classroomId) {
+        return jdbc.query("""
+                SELECT q.id, q.classroom_id, q.course_item_id, q.title, q.description,
+                       q.time_limit_minutes, q.max_attempts, q.pass_score, q.due_at, q.show_answers_after_submit
+                FROM public.course_quizzes q
+                LEFT JOIN public.course_items ci ON ci.id = q.course_item_id
+                LEFT JOIN public.course_sections cs ON cs.id = ci.section_id
+                WHERE q.classroom_id = ?
+                  AND (q.course_item_id IS NULL OR (ci.is_visible = TRUE AND cs.is_visible = TRUE))
+                ORDER BY q.created_at ASC, q.id ASC
+                """, (rs, i) -> new QuizRow(
+                rs.getLong("id"),
+                rs.getLong("classroom_id"),
+                (Long) rs.getObject("course_item_id"),
+                rs.getString("title"),
+                rs.getString("description"),
+                rs.getInt("time_limit_minutes"),
+                rs.getInt("max_attempts"),
+                rs.getInt("pass_score"),
+                toOffset(rs.getTimestamp("due_at")),
+                rs.getBoolean("show_answers_after_submit")
+        ), classroomId);
+    }
+
     public List<QuizRow> findQuizzesByClassroom(Long classroomId) {
         return jdbc.query("""
                 SELECT id, classroom_id, course_item_id, title, description,
@@ -275,6 +314,28 @@ public class CourseAssessmentRepository {
         ), quizId, studentId);
     }
 
+    public List<AttemptRow> findBestAttemptsForStudent(Long classroomId, Long studentId) {
+        return jdbc.query("""
+                SELECT DISTINCT ON (a.quiz_id)
+                       a.id, a.quiz_id, a.student_id, a.answers_json::text AS answers_text,
+                       a.score, a.max_score, a.percent, a.started_at, a.submitted_at
+                FROM public.course_quiz_attempts a
+                JOIN public.course_quizzes q ON q.id = a.quiz_id
+                WHERE q.classroom_id = ? AND a.student_id = ?
+                ORDER BY a.quiz_id, a.percent DESC, a.submitted_at DESC
+                """, (rs, i) -> new AttemptRow(
+                rs.getLong("id"),
+                rs.getLong("quiz_id"),
+                rs.getLong("student_id"),
+                parseAnswers(rs.getString("answers_text")),
+                rs.getInt("score"),
+                rs.getInt("max_score"),
+                rs.getBigDecimal("percent"),
+                toOffset(rs.getTimestamp("started_at")),
+                toOffset(rs.getTimestamp("submitted_at"))
+        ), classroomId, studentId);
+    }
+
     public List<AttemptRow> findBestAttemptsForClassroom(Long classroomId) {
         return jdbc.query("""
                 SELECT DISTINCT ON (a.quiz_id, a.student_id)
@@ -348,6 +409,29 @@ public class CourseAssessmentRepository {
         return list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
     }
 
+    public List<AssignmentRow> findAssignmentsByClassroomVisible(Long classroomId) {
+        return jdbc.query("""
+                SELECT a.id, a.classroom_id, a.course_item_id, a.title, a.instructions,
+                       a.submission_type, a.max_score, a.due_at, a.allow_late
+                FROM public.course_assignments a
+                LEFT JOIN public.course_items ci ON ci.id = a.course_item_id
+                LEFT JOIN public.course_sections cs ON cs.id = ci.section_id
+                WHERE a.classroom_id = ?
+                  AND (a.course_item_id IS NULL OR (ci.is_visible = TRUE AND cs.is_visible = TRUE))
+                ORDER BY a.created_at ASC, a.id ASC
+                """, (rs, i) -> new AssignmentRow(
+                rs.getLong("id"),
+                rs.getLong("classroom_id"),
+                (Long) rs.getObject("course_item_id"),
+                rs.getString("title"),
+                rs.getString("instructions"),
+                rs.getString("submission_type"),
+                rs.getInt("max_score"),
+                toOffset(rs.getTimestamp("due_at")),
+                rs.getBoolean("allow_late")
+        ), classroomId);
+    }
+
     public List<AssignmentRow> findAssignmentsByClassroom(Long classroomId) {
         return jdbc.query("""
                 SELECT id, classroom_id, course_item_id, title, instructions,
@@ -414,6 +498,33 @@ public class CourseAssessmentRepository {
                 WHERE s.assignment_id = ?
                 ORDER BY s.submitted_at DESC, s.id DESC
                 """, (rs, i) -> mapSubmission(rs), assignmentId);
+    }
+
+    public List<SubmissionRow> findSubmissionsForStudent(Long classroomId, Long studentId) {
+        return jdbc.query("""
+                SELECT s.id, s.assignment_id, s.student_id,
+                       COALESCE(u.full_name, 'Học viên') AS student_name,
+                       u.email AS student_email,
+                       u.avatar_url AS student_avatar_url,
+                       s.text_answer, s.file_url, s.file_name, s.file_ext,
+                       s.status, s.score, s.teacher_feedback, s.graded_by,
+                       s.submitted_at, s.graded_at
+                FROM public.course_submissions s
+                JOIN public.course_assignments a ON a.id = s.assignment_id
+                LEFT JOIN public.users u ON u.id = s.student_id
+                WHERE a.classroom_id = ? AND s.student_id = ?
+                """, (rs, i) -> mapSubmission(rs), classroomId, studentId);
+    }
+
+    public int countStudentAttendedSessions(Long classroomId, Long studentId) {
+        Integer cnt = jdbc.queryForObject("""
+                SELECT COUNT(DISTINCT mp.room_id)
+                FROM public.meeting_participants mp
+                JOIN public.meeting_rooms mr ON mr.id = mp.room_id
+                WHERE mr.classroom_id = ? AND mp.user_id = ?
+                  AND COALESCE(mp.attendance_status, 'PRESENT') IN ('PRESENT', 'LATE')
+                """, Integer.class, classroomId, studentId);
+        return cnt == null ? 0 : cnt;
     }
 
     public List<SubmissionRow> findSubmissionsByClassroom(Long classroomId) {
@@ -484,7 +595,7 @@ public class CourseAssessmentRepository {
                     SELECT ci.classroom_id, COUNT(*) AS cnt
                     FROM public.course_items ci
                     JOIN public.course_sections sec ON sec.id = ci.section_id
-                    WHERE ci.is_visible = TRUE AND sec.is_visible = TRUE
+                    WHERE ci.classroom_id = ? AND ci.is_visible = TRUE AND sec.is_visible = TRUE
                     GROUP BY ci.classroom_id
                 ) tot ON tot.classroom_id = cs.classroom_id
                 LEFT JOIN (
@@ -512,7 +623,7 @@ public class CourseAssessmentRepository {
                 rs.getInt("completed_items"),
                 rs.getInt("total_items"),
                 rs.getInt("attended_sessions")
-        ), classroomId, classroomId, classroomId);
+        ), classroomId, classroomId, classroomId, classroomId);
     }
 
     private static SubmissionRow mapSubmission(java.sql.ResultSet rs) throws java.sql.SQLException {

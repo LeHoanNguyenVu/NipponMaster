@@ -2,6 +2,7 @@ package com.nihongo.api.modules.teacher.meet;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
 import com.nihongo.api.modules.teacher.common.CourseSecurityLimits;
 import com.nihongo.api.modules.teacher.course.CourseRepository;
@@ -10,6 +11,8 @@ import com.nihongo.api.modules.teacher.meet.MeetDtos.*;
 import com.nihongo.api.modules.teacher.meet.MeetRepository.RoomRow;
 import com.nihongo.api.modules.teacher.meet.MeetRepository.UserProfileRow;
 import com.nihongo.api.modules.teacher.meet.MeetTicketStore.TicketPayload;
+import com.nihongo.api.modules.teacher.schedule.ClassScheduleRepository;
+import com.nihongo.api.modules.teacher.schedule.ScheduleDtos.CalendarEventDto;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -32,10 +35,12 @@ public class MeetService {
 
     private final MeetRepository meetRepository;
     private final CourseRepository courseRepository;
+    private final ClassScheduleRepository scheduleRepository;
     private final MeetTicketStore ticketStore;
     private final MeetSignalingHandler signalingHandler;
     private final PasswordEncoder passwordEncoder;
     private final CourseNotificationHelper notificationHelper;
+    private final SocialRateLimiter rateLimiter;
 
     @Transactional
     public MeetingRoomDto createRoom(Long hostId, boolean isAdmin, CreateRoomRequest req) {
@@ -51,6 +56,21 @@ public class MeetService {
                     .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy lớp học"));
             if (!isAdmin && !course.teacherId().equals(hostId)) {
                 throw new AccessDeniedException("Bạn không có quyền mở phòng cho lớp học này");
+            }
+        }
+
+        // Kiểm tra quyền sở hữu scheduleId (chống IDOR cross-teacher gắn phòng vào lịch người khác)
+        if (req.scheduleId() != null) {
+            CalendarEventDto schedule = scheduleRepository.findById(req.scheduleId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy buổi học trong lịch"));
+            if (!isAdmin && !schedule.teacherId().equals(hostId)) {
+                throw new AccessDeniedException("Bạn không có quyền gắn phòng học vào lịch của giảng viên khác");
+            }
+            if (classroomId != null && !classroomId.equals(schedule.classroomId())) {
+                throw new BusinessException("Buổi học không thuộc lớp học đã chọn");
+            }
+            if (classroomId == null) {
+                classroomId = schedule.classroomId();
             }
         }
 
@@ -127,7 +147,18 @@ public class MeetService {
         boolean isHost = isAdmin || room.hostId().equals(userId);
         verifyRoomAccess(room, userId, isAdmin);
 
+        if (!isHost && ticketStore.isBanned(room.id(), userId)) {
+            throw new AccessDeniedException("Bạn đã bị mời ra khỏi phòng học này");
+        }
+
         if (!isHost && room.passcodeHash() != null && !room.passcodeHash().isBlank()) {
+            rateLimiter.checkLimit(
+                    "meet_join:" + room.id(),
+                    userId,
+                    15,
+                    300L,
+                    "Bạn đã thử vào phòng quá nhiều lần. Vui lòng thử lại sau 5 phút."
+            );
             if (passcode == null || !passwordEncoder.matches(passcode.trim(), room.passcodeHash())) {
                 throw new BusinessException("Mật khẩu phòng học không chính xác");
             }
@@ -174,6 +205,11 @@ public class MeetService {
         RoomRow room = meetRepository.findByRoomCode(roomCode)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phòng học"));
         verifyRoomAccess(room, viewerId, isAdmin);
+        boolean isHost = isAdmin || room.hostId().equals(viewerId);
+        if (!isHost && room.passcodeHash() != null && !room.passcodeHash().isBlank()
+                && !meetRepository.hasParticipated(room.id(), viewerId)) {
+            throw new AccessDeniedException("Vui lòng nhập mật khẩu và tham gia phòng học để xem lịch sử chat");
+        }
         return meetRepository.findRecentChat(room.id(), room.hostId());
     }
 
@@ -206,6 +242,12 @@ public class MeetService {
         if (status == null) {
             throw new BusinessException("Trạng thái điểm danh không hợp lệ");
         }
+        // Chống IDOR / PII enumeration: chỉ cho phép điểm danh học viên thuộc lớp hoặc người đã thực sự tham gia phòng
+        boolean isInClassroom = room.classroomId() != null && courseRepository.isActiveEnrolled(room.classroomId(), targetUserId);
+        boolean participated = meetRepository.hasParticipated(room.id(), targetUserId);
+        if (!isInClassroom && !participated) {
+            throw new BusinessException("Người dùng không thuộc danh sách lớp hoặc chưa từng tham gia phòng học này");
+        }
         meetRepository.upsertAttendanceStatus(room.id(), targetUserId, status);
         return meetRepository.findAttendance(room.id(), room.classroomId());
     }
@@ -216,10 +258,10 @@ public class MeetService {
         StringBuilder sb = new StringBuilder("\uFEFF"); // UTF-8 BOM cho Excel tiếng Việt
         sb.append("Họ tên,Email,Vai trò,Trạng thái điểm danh,Thời lượng (phút)\n");
         for (AttendanceRowDto r : rows) {
-            sb.append(csvEscape(r.fullName())).append(',')
-                    .append(csvEscape(r.email())).append(',')
-                    .append(csvEscape(r.roleInRoom())).append(',')
-                    .append(csvEscape(r.attendanceStatus())).append(',')
+            sb.append(CourseSecurityLimits.csvSafe(r.fullName())).append(',')
+                    .append(CourseSecurityLimits.csvSafe(r.email())).append(',')
+                    .append(CourseSecurityLimits.csvSafe(r.roleInRoom())).append(',')
+                    .append(CourseSecurityLimits.csvSafe(r.attendanceStatus())).append(',')
                     .append(Math.round(r.durationSeconds() / 60.0)).append('\n');
         }
         return sb.toString();
@@ -281,11 +323,5 @@ public class MeetService {
         if (raw == null || raw.isBlank()) return fallback;
         String u = raw.trim().toUpperCase(Locale.ROOT);
         return allowed.contains(u) ? u : fallback;
-    }
-
-    private static String csvEscape(String v) {
-        if (v == null) return "";
-        String s = v.replace("\"", "\"\"");
-        return "\"" + s + "\"";
     }
 }

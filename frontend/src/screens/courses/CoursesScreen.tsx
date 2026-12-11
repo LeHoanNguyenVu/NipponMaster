@@ -47,6 +47,7 @@ export default function CoursesScreen({ onNavigate }: CoursesScreenProps) {
   if (selectedCourseId !== null) {
     return (
       <CourseDetailView
+        key={selectedCourseId}
         courseId={selectedCourseId}
         onBack={handleBack}
         onNavigate={onNavigate}

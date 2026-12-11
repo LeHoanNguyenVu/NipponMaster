@@ -65,4 +65,8 @@ public class Classroom extends BaseEntity {
 
     @Column(name = "default_meet_url", length = 500)
     private String defaultMeetUrl;
+
+    @Column(name = "price_vnd", nullable = false)
+    @Builder.Default
+    private Long priceVnd = 0L;
 }

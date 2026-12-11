@@ -24,6 +24,8 @@ public class CourseNotificationHelper {
     public static final String TYPE_ASSIGNMENT_GRADED = "COURSE_ASSIGNMENT_GRADED";
     public static final String TYPE_MEETING_STARTED = "COURSE_MEETING_STARTED";
     public static final String TYPE_SCHEDULE_UPDATED = "COURSE_SCHEDULE_UPDATED";
+    public static final String TYPE_REMINDER = "COURSE_REMINDER";
+    public static final String TYPE_NEW_ENROLLMENT = "COURSE_NEW_ENROLLMENT";
 
     private final JdbcTemplate jdbc;
     private final SocialNotificationService socialNotificationService;

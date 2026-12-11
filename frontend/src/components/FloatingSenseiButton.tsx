@@ -10,6 +10,7 @@ interface FloatingSenseiButtonProps {
 
 const SCREEN_CONTEXT_LABELS_VI: Record<ScreenType, string> = {
   dashboard: 'Trang tổng quan học tập',
+  social: 'Bảng tin cộng đồng',
   courses: 'Khóa học & Lớp học trực tuyến',
   meet: 'Phòng học Online trực tuyến',
   beginner: 'Khóa Nhập Môn (Hiragana, Katakana, Giao tiếp cơ bản)',
@@ -24,6 +25,7 @@ const SCREEN_CONTEXT_LABELS_VI: Record<ScreenType, string> = {
 
 const SCREEN_CONTEXT_LABELS_EN: Record<ScreenType, string> = {
   dashboard: 'Learning Dashboard',
+  social: 'Community Feed',
   courses: 'Courses & Virtual Classrooms',
   meet: 'Live Online Classroom',
   beginner: 'Starter Course (Hiragana, Katakana, Basic Conversation)',

@@ -33,15 +33,24 @@ public class AuthServiceImpl implements AuthService {
             throw new BusinessException("Email đã được sử dụng: " + request.getEmail());
         }
 
-        // Tạo user mới dựa trên từ khóa trong email (tiện lợi cho kiểm thử và phát triển)
+        // Xác định vai trò từ lựa chọn đăng ký (chỉ cho phép STUDENT hoặc TEACHER, không cho tự gán ADMIN)
         User.Role assignedRole = User.Role.STUDENT;
-        String emailLower = request.getEmail().toLowerCase();
-        if (emailLower.contains("admin")) {
-            assignedRole = User.Role.ADMIN;
-        } else if (emailLower.contains("teacher")) {
+        String requestedRole = request.getRole() != null ? request.getRole().trim().toUpperCase() : "";
+        if ("TEACHER".equals(requestedRole)) {
             assignedRole = User.Role.TEACHER;
-        } else if (emailLower.contains("guest")) {
-            assignedRole = User.Role.GUEST;
+        } else if (requestedRole.isEmpty()) {
+            String emailLower = request.getEmail().toLowerCase();
+            if (emailLower.contains("teacher")) {
+                assignedRole = User.Role.TEACHER;
+            } else if (emailLower.contains("guest")) {
+                assignedRole = User.Role.GUEST;
+            }
+        }
+
+        boolean isTeacher = assignedRole == User.Role.TEACHER;
+        User.JlptLevel initialLevel = User.JlptLevel.STARTER;
+        if (isTeacher) {
+            initialLevel = parseTeacherJlptLevel(request.getJlptLevel());
         }
 
         User user = User.builder()
@@ -49,6 +58,8 @@ public class AuthServiceImpl implements AuthService {
                 .password(passwordEncoder.encode(request.getPassword()))
                 .fullName(request.getFullName())
                 .role(assignedRole)
+                .jlptLevel(initialLevel)
+                .onboardingCompleted(isTeacher)
                 .build();
 
         User savedUser = userRepository.save(user);
@@ -229,5 +240,17 @@ public class AuthServiceImpl implements AuthService {
         long remainingMs = jwtTokenProvider.getRemainingExpirationMs(token);
         jwtBlacklistService.blacklistToken(token, remainingMs);
         log.info("Đăng xuất thành công, token đã được vô hiệu hóa");
+    }
+
+    private static User.JlptLevel parseTeacherJlptLevel(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return User.JlptLevel.N2;
+        }
+        try {
+            User.JlptLevel parsed = User.JlptLevel.valueOf(raw.trim().toUpperCase());
+            return parsed == User.JlptLevel.STARTER ? User.JlptLevel.N2 : parsed;
+        } catch (IllegalArgumentException ex) {
+            return User.JlptLevel.N2;
+        }
     }
 }

@@ -197,13 +197,18 @@ export const useAuthStore = create<AuthState>((set) => ({
       const userEmail = data.user.email || data.user.username;
       localStorage.setItem('nippon_current_user_email', userEmail.toLowerCase());
       localStorage.removeItem('user_avatar_global');
-      localStorage.setItem('nippon_user_level', 'STARTER');
+      const normalizedRole = data.user.role?.toLowerCase();
+      const resolvedLevel = (
+        data.user.jlptLevel || (normalizedRole === 'teacher' ? 'N2' : 'STARTER')
+      ).toUpperCase();
+      localStorage.setItem('nippon_user_level', resolvedLevel);
 
       const user = {
         ...data.user,
         username: data.user.fullName || data.user.email,
-        role: data.user.role?.toLowerCase(),
-        jlptLevel: 'STARTER',
+        role: normalizedRole,
+        jlptLevel: resolvedLevel,
+        onboardingCompleted: data.user.onboardingCompleted ?? (normalizedRole === 'teacher'),
         preferredLanguage: data.user.preferredLanguage || 'vi',
       };
       if (data.user?.preferredLanguage) {
@@ -376,7 +381,7 @@ export const useAuthStore = create<AuthState>((set) => ({
               targetLevel,
               jlptLevel: upperLevel,
               onboardingCompleted: true,
-              role: 'student',
+              role: state.user.role || 'student',
             }
           : null,
       }));

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
   ClipboardCheck,
@@ -255,8 +256,14 @@ export default function CourseItemEditorModal({
       externalUrl: itemType === 'LINK' || itemType === 'MEET_LINK' || itemType === 'SYSTEM_RESOURCE'
         ? (externalUrl.trim() || null)
         : null,
-      linkedEntityId: itemType === 'SYSTEM_RESOURCE' ? linkedEntityId : null,
-      linkedEntityType: itemType === 'SYSTEM_RESOURCE' ? linkedEntityType : null,
+      linkedEntityId:
+        itemType === 'SYSTEM_RESOURCE' || itemType === 'QUIZ' || itemType === 'ASSIGNMENT'
+          ? linkedEntityId
+          : null,
+      linkedEntityType:
+        itemType === 'SYSTEM_RESOURCE' || itemType === 'QUIZ' || itemType === 'ASSIGNMENT'
+          ? linkedEntityType
+          : null,
       visible,
     };
 
@@ -276,17 +283,17 @@ export default function CourseItemEditorModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={() => !saving && !uploading && onClose()}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl p-6 space-y-5 my-8"
+        className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl overflow-hidden"
       >
-        <div className="flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-outline-variant/40 flex items-center justify-between shrink-0">
           <h3 className="text-lg font-extrabold text-on-surface">
             {editingItem ? 'Chỉnh sửa học liệu' : 'Thêm học liệu / hoạt động mới'}
           </h3>
@@ -294,6 +301,8 @@ export default function CourseItemEditorModal({
             <X size={18} />
           </button>
         </div>
+
+        <div className="p-6 space-y-5 overflow-y-auto flex-1">
 
         {/* Item Type Selector */}
         <div className="flex flex-wrap gap-1.5">
@@ -335,7 +344,10 @@ export default function CourseItemEditorModal({
                 <button
                   key={t}
                   type="button"
-                  onClick={() => setResType(t)}
+                  onClick={() => {
+                    setResType(t);
+                    setResQuery('');
+                  }}
                   className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${
                     resType === t
                       ? 'bg-secondary text-white'
@@ -351,7 +363,15 @@ export default function CourseItemEditorModal({
                   type="text"
                   value={resQuery}
                   onChange={(e) => setResQuery(e.target.value)}
-                  placeholder="Tìm kiếm học liệu trong hệ thống..."
+                  placeholder={
+                    resType === 'READING'
+                      ? 'Tìm bài đọc còn hạn (N5, tiêu đề)...'
+                      : resType === 'EXAM'
+                        ? 'Tìm đề JLPT (N5, 2022)...'
+                        : resType === 'GRAMMAR'
+                          ? 'Tìm bài ngữ pháp (N5, Bài 1, わけ)...'
+                          : 'Tìm chương / chữ Kanji (N5, Nhật)...'
+                  }
                   className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-outline-variant bg-surface text-xs text-on-surface"
                 />
               </div>
@@ -363,7 +383,11 @@ export default function CourseItemEditorModal({
                   <Loader2 size={15} className="animate-spin" /> Đang tìm học liệu...
                 </div>
               ) : resOptions.length === 0 ? (
-                <p className="text-xs text-outline text-center py-4">Không tìm thấy học liệu phù hợp.</p>
+                <p className="text-xs text-outline text-center py-4">
+                  {resType === 'READING'
+                    ? 'Không có bài đọc nào còn trong thời hạn 7 ngày phù hợp (Admin có thể xuất bản bài mới ở mục Quản lý Bài đọc).'
+                    : 'Không tìm thấy học liệu phù hợp.'}
+                </p>
               ) : (
                 resOptions.map((opt) => {
                   const selected = linkedEntityId === opt.id && linkedEntityType === opt.type;
@@ -711,8 +735,9 @@ export default function CourseItemEditorModal({
             Hiển thị ngay cho học viên trong lớp
           </label>
         </div>
+        </div>
 
-        <div className="flex justify-end gap-2 pt-2 border-t border-outline-variant/40">
+        <div className="px-6 py-4 flex justify-end gap-2 border-t border-outline-variant/40 bg-surface-container-low/40 shrink-0">
           <button
             type="button"
             disabled={saving || uploading}
@@ -730,6 +755,7 @@ export default function CourseItemEditorModal({
           </button>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body
   );
 }

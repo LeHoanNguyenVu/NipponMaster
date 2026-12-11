@@ -41,6 +41,7 @@ export default function CourseQuizPlayerModal({
   const [submitting, setSubmitting] = useState(false);
   const [latestResult, setLatestResult] = useState<QuizAttemptDto | null>(null);
   const startedAtRef = useRef<string | null>(null);
+  const autoSubmittedRef = useRef(false);
 
   const loadQuiz = useCallback(async () => {
     setLoading(true);
@@ -48,7 +49,7 @@ export default function CourseQuizPlayerModal({
     try {
       const data = await assessmentApi.getQuiz(quizId);
       setQuiz(data);
-      if (data.myAttempts.length > 0 && !taking) {
+      if (data.myAttempts.length > 0) {
         setLatestResult(data.myAttempts[0]);
       }
     } catch (err: any) {
@@ -56,7 +57,7 @@ export default function CourseQuizPlayerModal({
     } finally {
       setLoading(false);
     }
-  }, [quizId, taking]);
+  }, [quizId]);
 
   useEffect(() => {
     loadQuiz();
@@ -80,24 +81,31 @@ export default function CourseQuizPlayerModal({
     }
   }, [quiz, submitting, answers, onCompleted]);
 
-  // Countdown timer while taking quiz
+  const submitRef = useRef(handleSubmit);
   useEffect(() => {
-    if (!taking || remainingSec <= 0) return;
+    submitRef.current = handleSubmit;
+  }, [handleSubmit]);
+
+  // Một interval duy nhất chỉ phụ thuộc [taking], không reset khi học viên chọn đáp án
+  useEffect(() => {
+    if (!taking) return;
     const timer = window.setInterval(() => {
-      setRemainingSec((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(timer);
-          void handleSubmit();
-          return 0;
-        }
-        return prev - 1;
-      });
+      setRemainingSec((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [taking, remainingSec, handleSubmit]);
+  }, [taking]);
+
+  // Tự động nộp đúng 1 lần khi hết giờ (an toàn với React StrictMode)
+  useEffect(() => {
+    if (taking && remainingSec === 0 && !autoSubmittedRef.current) {
+      autoSubmittedRef.current = true;
+      void submitRef.current();
+    }
+  }, [taking, remainingSec]);
 
   const startAttempt = () => {
     if (!quiz) return;
+    autoSubmittedRef.current = false;
     setAnswers({});
     setLatestResult(null);
     setRemainingSec(quiz.timeLimitMinutes * 60);

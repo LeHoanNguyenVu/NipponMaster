@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
   Compass,
+  CreditCard,
   KeyRound,
   LayoutGrid,
   List,
@@ -15,6 +17,12 @@ import {
 } from 'lucide-react';
 import { courseApi, type CourseCard, type UpsertCoursePayload } from '../../../api/courseApi';
 import { useAuthStore } from '../../../store/useAuthStore';
+
+export function formatCoursePrice(priceVnd?: number | null): string {
+  const n = Number(priceVnd || 0);
+  if (n <= 0) return 'Miễn phí';
+  return `${n.toLocaleString('vi-VN')}đ`;
+}
 
 export const COVER_THEMES: Record<string, { label: string; gradient: string; pattern: string }> = {
   emerald: {
@@ -92,6 +100,11 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [joiningCode, setJoiningCode] = useState(false);
 
+  // Paid course checkout modal (15% platform fee / 85% teacher net)
+  const [checkoutTarget, setCheckoutTarget] = useState<CourseCard | null>(null);
+  const [checkoutJoinCode, setCheckoutJoinCode] = useState('');
+  const [checkingOut, setCheckingOut] = useState(false);
+
   // Create course modal (Teacher/Admin)
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -106,6 +119,7 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
     status: 'PUBLISHED',
     maxStudents: 50,
     defaultMeetUrl: '',
+    priceVnd: 0,
   });
 
   useEffect(() => {
@@ -122,12 +136,21 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
     setLoading(true);
     try {
       if (activeTab === 'my') {
-        const list = await courseApi.listMyCourses({
-          filter,
-          q: debouncedSearch || undefined,
-          sort,
-        });
-        setMyCourses(list);
+        const [myList, catList] = await Promise.all([
+          courseApi.listMyCourses({
+            filter,
+            q: debouncedSearch || undefined,
+            sort,
+          }),
+          // Luôn tải thêm danh mục lớp mở cho học viên để thấy ngay lớp mới Giảng viên vừa tạo
+          !canCreateCourse
+            ? courseApi.listCatalog({ q: debouncedSearch || undefined, page: 0, size: 30 }).catch(() => [])
+            : Promise.resolve([]),
+        ]);
+        setMyCourses(myList);
+        if (!canCreateCourse) {
+          setCatalogCourses(catList);
+        }
       } else {
         const list = await courseApi.listCatalog({
           q: debouncedSearch || undefined,
@@ -142,7 +165,7 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, filter, debouncedSearch, sort, levelFilter]);
+  }, [activeTab, filter, debouncedSearch, sort, levelFilter, canCreateCourse]);
 
   useEffect(() => {
     loadData();
@@ -164,21 +187,47 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
   };
 
   const handleEnrollPublic = async (course: CourseCard) => {
+    if ((course.priceVnd || 0) > 0) {
+      setCheckoutTarget(course);
+      setCheckoutJoinCode('');
+      return;
+    }
     if (course.enrollmentMode === 'CODE_ONLY') {
       setShowJoinModal(true);
       return;
     }
     setBusyId(course.id);
     try {
-      await courseApi.enrollPublic(course.id);
+      const enrolled = await courseApi.enrollPublic(course.id);
       showToast('success', `Đã đăng ký khóa học "${course.name}" thành công!`);
       setCatalogCourses((prev) =>
         prev.map((c) => (c.id === course.id ? { ...c, enrolled: true, studentCount: c.studentCount + 1 } : c))
       );
+      setMyCourses((prev) => (prev.some((c) => c.id === enrolled.id) ? prev : [enrolled, ...prev]));
     } catch (err: any) {
       showToast('error', err?.message || 'Không thể đăng ký khóa học');
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleConfirmCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!checkoutTarget) return;
+    setCheckingOut(true);
+    try {
+      const res = await courseApi.checkoutCourse(checkoutTarget.id, {
+        joinCode: checkoutTarget.enrollmentMode === 'CODE_ONLY' ? checkoutJoinCode.trim() : undefined,
+        paymentMethod: 'MOCK',
+      });
+      setCheckoutTarget(null);
+      setCheckoutJoinCode('');
+      showToast('success', res.message || `Đã thanh toán & đăng ký "${checkoutTarget.name}" thành công!`);
+      onOpenCourse(res.course.id);
+    } catch (err: any) {
+      showToast('error', err?.message || 'Thanh toán khóa học thất bại');
+    } finally {
+      setCheckingOut(false);
     }
   };
 
@@ -224,6 +273,7 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
         status: 'PUBLISHED',
         maxStudents: 50,
         defaultMeetUrl: '',
+        priceVnd: 0,
       });
       showToast('success', `Đã tạo khóa học "${created.name}" thành công!`);
       onOpenCourse(created.id);
@@ -531,6 +581,16 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
                           <Users size={13} />
                           {course.studentCount}/{course.maxStudents} học viên
                         </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                            (course.priceVnd || 0) > 0
+                              ? 'bg-amber-500/15 text-amber-800'
+                              : 'bg-emerald-500/15 text-emerald-700'
+                          }`}
+                        >
+                          <CreditCard size={11} />
+                          {formatCoursePrice(course.priceVnd)}
+                        </span>
                         {course.enrollmentMode === 'CODE_ONLY' && (
                           <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
                             <Lock size={12} /> Cần mã lớp
@@ -581,9 +641,11 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
                             ? 'Đang xử lý...'
                             : course.studentCount >= course.maxStudents
                               ? 'Đã đủ sĩ số'
-                              : course.enrollmentMode === 'CODE_ONLY'
-                                ? 'Nhập mã lớp'
-                                : 'Đăng ký ngay'}
+                              : (course.priceVnd || 0) > 0
+                                ? `Đăng ký • ${formatCoursePrice(course.priceVnd)}`
+                                : course.enrollmentMode === 'CODE_ONLY'
+                                  ? 'Nhập mã lớp'
+                                  : 'Đăng ký miễn phí'}
                         </button>
                       )}
                     </div>
@@ -673,12 +735,174 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
         </div>
       </div>
 
+      {/* Danh sách Khóa học đang mở đăng ký hiển thị ngay cho Học viên khi ở tab "Khóa học của tôi" */}
+      {!canCreateCourse && activeTab === 'my' && catalogCourses.some((c) => !c.enrolled) && (
+        <div className="max-w-6xl mx-auto px-5 md:px-8 pb-10">
+          <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/50 shadow-xs p-5 md:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-extrabold text-on-surface flex items-center gap-2">
+                  <Compass size={17} className="text-primary" />
+                  Khóa học đang mở đăng ký ({catalogCourses.filter((c) => !c.enrolled).length})
+                </h2>
+                <p className="text-xs text-on-surface-variant">
+                  Các lớp học Giảng viên vừa mở — bấm đăng ký để tham gia học ngay.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('catalog')}
+                className="text-xs font-bold text-primary hover:underline cursor-pointer"
+              >
+                Xem tất cả →
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {catalogCourses
+                .filter((c) => !c.enrolled)
+                .slice(0, 6)
+                .map((course) => {
+                  const theme = COVER_THEMES[course.coverTheme] || COVER_THEMES.emerald;
+                  return (
+                    <div
+                      key={course.id}
+                      className="p-3.5 rounded-xl border border-outline-variant/50 bg-surface flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-14 h-14 rounded-xl bg-gradient-to-br ${theme.gradient} shrink-0 flex items-center justify-center text-white font-extrabold text-xs`}
+                        >
+                          {course.jlptLevel}
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-sm font-bold text-on-surface truncate">
+                            {formatCourseDisplayTitle(course)}
+                          </div>
+                          <div className="text-xs text-on-surface-variant truncate">
+                            GV: <strong>{course.teacherName}</strong> • {course.studentCount}/{course.maxStudents} HV
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                              (course.priceVnd || 0) > 0
+                                ? 'bg-amber-500/15 text-amber-800'
+                                : 'bg-emerald-500/15 text-emerald-700'
+                            }`}
+                          >
+                            <CreditCard size={10} />
+                            {formatCoursePrice(course.priceVnd)}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === course.id || course.studentCount >= course.maxStudents}
+                        onClick={() => handleEnrollPublic(course)}
+                        className="shrink-0 px-3.5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer hover:opacity-95 disabled:opacity-50"
+                      >
+                        {busyId === course.id
+                          ? 'Đang xử lý...'
+                          : (course.priceVnd || 0) > 0
+                            ? 'Đăng ký học'
+                            : 'Tham gia'}
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Xác nhận thanh toán khóa học có phí */}
+      {checkoutTarget &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !checkingOut && setCheckoutTarget(null)}
+          >
+            <form
+              onSubmit={handleConfirmCheckout}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold text-on-surface flex items-center gap-2">
+                  <CreditCard size={18} className="text-primary" />
+                  Đăng ký khóa học có phí
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setCheckoutTarget(null)}
+                  className="text-outline hover:text-on-surface cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/50 space-y-2 text-xs">
+                <div className="text-sm font-extrabold text-on-surface">{checkoutTarget.name}</div>
+                <div className="text-on-surface-variant">
+                  Giảng viên: <strong className="text-on-surface">{checkoutTarget.teacherName}</strong> • Cấp độ:{' '}
+                  <strong>{checkoutTarget.jlptLevel}</strong>
+                </div>
+                <div className="pt-2 border-t border-outline-variant/40 flex items-center justify-between text-sm">
+                  <span className="font-semibold text-on-surface-variant">Học phí trọn khóa:</span>
+                  <span className="text-lg font-extrabold text-primary">
+                    {formatCoursePrice(checkoutTarget.priceVnd)}
+                  </span>
+                </div>
+              </div>
+
+              {checkoutTarget.enrollmentMode === 'CODE_ONLY' && (
+                <div>
+                  <label className="block text-xs font-bold text-on-surface mb-1">Mã tham gia lớp *</label>
+                  <input
+                    type="text"
+                    required
+                    value={checkoutJoinCode}
+                    onChange={(e) => setCheckoutJoinCode(e.target.value)}
+                    placeholder="VD: CLASS-N3-ABC123"
+                    className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm font-mono uppercase"
+                  />
+                </div>
+              )}
+
+              <p className="text-[11px] text-on-surface-variant">
+                Chế độ thanh toán thử nghiệm (MOCK): xác nhận để mở khóa ngay toàn bộ học liệu, lịch học, phòng học Online và bài tập của lớp.
+              </p>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-outline-variant/40">
+                <button
+                  type="button"
+                  disabled={checkingOut}
+                  onClick={() => setCheckoutTarget(null)}
+                  className="px-4 py-2 rounded-xl border border-outline-variant text-xs font-semibold text-on-surface-variant cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={checkingOut}
+                  className="px-5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {checkingOut
+                    ? 'Đang thanh toán...'
+                    : `Thanh toán ${formatCoursePrice(checkoutTarget.priceVnd)}`}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
+
       {/* Modal: Nhập mã tham gia lớp */}
-      {showJoinModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => !joiningCode && setShowJoinModal(false)}
-        >
+      {showJoinModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !joiningCode && setShowJoinModal(false)}
+          >
           <form
             onSubmit={handleJoinByCode}
             onClick={(e) => e.stopPropagation()}
@@ -722,28 +946,30 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
               </button>
             </div>
           </form>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Modal: Tạo khóa học mới (Teacher/Admin) */}
-      {showCreateModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-          onClick={() => !creating && setShowCreateModal(false)}
-        >
-          <form
-            onSubmit={handleCreateCourse}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl p-6 space-y-4 my-8"
+      {showCreateModal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !creating && setShowCreateModal(false)}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-extrabold text-on-surface">Tạo khóa học mới</h3>
-              <button type="button" onClick={() => setShowCreateModal(false)} className="text-outline hover:text-on-surface cursor-pointer">
-                <X size={18} />
-              </button>
-            </div>
+            <form
+              onSubmit={handleCreateCourse}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-surface-container-lowest border border-outline-variant/60 shadow-2xl overflow-hidden"
+            >
+              <div className="px-6 py-4 border-b border-outline-variant/40 flex items-center justify-between shrink-0">
+                <h3 className="text-lg font-extrabold text-on-surface">Tạo khóa học mới</h3>
+                <button type="button" onClick={() => setShowCreateModal(false)} className="text-outline hover:text-on-surface cursor-pointer">
+                  <X size={18} />
+                </button>
+              </div>
 
-            <div className="space-y-3">
+              <div className="p-6 space-y-3 overflow-y-auto flex-1">
               <div>
                 <label className="block text-xs font-bold text-on-surface mb-1">Tên khóa học *</label>
                 <input
@@ -849,6 +1075,45 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
                 />
               </div>
 
+              {/* Học phí khóa học & Minh bạch chiết khấu 15% hệ thống / 85% Giảng viên */}
+              <div className="p-3.5 rounded-xl bg-amber-500/8 border border-amber-500/25 space-y-2">
+                <label className="block text-xs font-bold text-on-surface">
+                  Học phí khóa học (VNĐ — nhập 0 nếu miễn phí)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50000000}
+                  step={10000}
+                  value={form.priceVnd ?? 0}
+                  onChange={(e) => setForm({ ...form, priceVnd: Math.max(0, Number(e.target.value) || 0) })}
+                  placeholder="VD: 299000"
+                  className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm font-bold text-on-surface"
+                />
+                {(form.priceVnd || 0) > 0 ? (
+                  <div className="text-[11px] text-on-surface-variant flex flex-wrap justify-between gap-2">
+                    <span>
+                      Phí hệ thống (15%):{' '}
+                      <strong className="text-rose-700">
+                        {Math.round((form.priceVnd || 0) * 0.15).toLocaleString('vi-VN')}đ
+                      </strong>
+                      /HV
+                    </span>
+                    <span>
+                      Giảng viên thực nhận (85%):{' '}
+                      <strong className="text-emerald-700">
+                        {((form.priceVnd || 0) - Math.round((form.priceVnd || 0) * 0.15)).toLocaleString('vi-VN')}đ
+                      </strong>
+                      /HV
+                    </span>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-emerald-700 font-semibold">
+                    Khóa học miễn phí — Học viên có thể tự đăng ký ngay không cần thanh toán.
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs font-bold text-on-surface mb-1">Link phòng học mặc định (tùy chọn)</label>
                 <input
@@ -861,7 +1126,7 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-outline-variant/40">
+            <div className="px-6 py-4 flex justify-end gap-2 border-t border-outline-variant/40 bg-surface-container-low/40 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
@@ -878,7 +1143,8 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

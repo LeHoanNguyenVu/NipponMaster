@@ -295,9 +295,6 @@ export default function MiniCalendarWidget({
           >
             Xem lịch đầy đủ →
           </button>
-          <span className="inline-flex items-center gap-1 text-[10px] text-on-surface-variant">
-            <span className="w-1.5 h-1.5 rounded-full bg-red-600 inline-block" /> Có lịch
-          </span>
         </div>
       </div>
 

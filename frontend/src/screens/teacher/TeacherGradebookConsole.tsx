@@ -16,6 +16,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { teacherCmsApi, type AnalyticsOverviewData, type ClassroomGradebookData } from '../../api/teacherCmsApi';
+import CourseAnalyticsPanel from '../courses/components/CourseAnalyticsPanel';
 import axiosClient from '../../api/axiosClient';
 
 export default function TeacherGradebookConsole() {
@@ -302,6 +303,9 @@ export default function TeacherGradebookConsole() {
           </div>
         </div>
       )}
+
+      {/* Teacher LMS At-Risk Radar & Meet Attendance (Phase 6) */}
+      {selectedClassId && <CourseAnalyticsPanel classroomId={selectedClassId} />}
     </div>
   );
 }

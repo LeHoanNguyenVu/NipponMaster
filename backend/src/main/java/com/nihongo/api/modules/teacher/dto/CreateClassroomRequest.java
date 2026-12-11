@@ -14,4 +14,6 @@ public class CreateClassroomRequest {
     private User.JlptLevel level = User.JlptLevel.N5;
 
     private Integer maxStudents = 50;
+
+    private Long priceVnd = 0L;
 }

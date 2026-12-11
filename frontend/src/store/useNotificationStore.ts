@@ -148,6 +148,20 @@ function mapRemoteNotification(n: SocialNotificationItem): NotificationItem {
       screen = 'courses';
       targetHash = n.targetId ? `#/courses/${n.targetId}` : '#/courses';
       break;
+    case 'COURSE_REMINDER':
+      icon = '⏰';
+      title = `${actor} gửi lời nhắc học tập`;
+      desc = n.previewText || 'Hãy kiểm tra tiến độ khóa học và hoàn thành bài tập đúng hạn nhé!';
+      screen = 'courses';
+      targetHash = n.targetId ? `#/courses/${n.targetId}` : '#/courses';
+      break;
+    case 'COURSE_NEW_ENROLLMENT':
+      icon = '💰';
+      title = `${actor} vừa đăng ký khóa học của bạn`;
+      desc = n.previewText || 'Xem chi tiết doanh thu và danh sách học viên.';
+      screen = 'courses';
+      targetHash = n.targetId ? `#/courses/${n.targetId}` : '#/courses';
+      break;
     case 'COURSE_MEETING_STARTED': {
       icon = '🎥';
       title = `${actor} vừa mở phòng học Online`;

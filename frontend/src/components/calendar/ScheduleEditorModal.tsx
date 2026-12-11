@@ -93,12 +93,12 @@ export default function ScheduleEditorModal({
       .listMyCourses({ filter: 'all', sort: 'recent' })
       .then((list) => {
         setCourses(list);
-        if (list.length > 0 && !classroomId) {
-          setClassroomId(list[0].id);
+        if (list.length > 0) {
+          setClassroomId((prev) => prev || list[0].id);
         }
       })
       .catch(() => {});
-  }, [defaultClassroomId, editingEvent, classroomId]);
+  }, [defaultClassroomId, editingEvent]);
 
   const toggleRepeatDay = (iso: number) => {
     setRepeatDays((prev) =>

@@ -11,4 +11,8 @@ public class TeacherStatsResponse {
     private long lessonsCreated;
     private double averageRating;
     private int teachingHours;
+    private long grossRevenueVnd;
+    private long platformFeeVnd;
+    private long teacherNetRevenueVnd;
+    private long paidEnrollments;
 }

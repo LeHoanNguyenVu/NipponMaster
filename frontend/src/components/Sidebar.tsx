@@ -6,6 +6,7 @@ import {
   BookOpen,
   BookMarked,
   Video,
+  Globe,
   Newspaper,
   Target,
   BookType,
@@ -67,6 +68,7 @@ export default function Sidebar({ currentScreen, onNavigate, isOpen, onClose }: 
 
   const allNavItems = [
     { id: 'dashboard', icon: LayoutDashboard },
+    { id: 'social', icon: Globe },
     { id: 'courses', icon: BookMarked },
     { id: 'meet', icon: Video },
     { id: 'beginner', icon: GraduationCap },
@@ -81,12 +83,12 @@ export default function Sidebar({ currentScreen, onNavigate, isOpen, onClose }: 
 
   const isTeacher = role === 'teacher';
   const navItems = isAdmin
-    ? allNavItems.filter((item) => !['beginner', 'kanji', 'grammar', 'exams'].includes(item.id))
+    ? allNavItems.filter((item) => !['social', 'beginner', 'kanji', 'grammar', 'exams'].includes(item.id))
     : isTeacher
-      ? allNavItems.filter((item) => ['dashboard', 'courses', 'meet', 'reading', 'translation', 'sensei'].includes(item.id))
+      ? allNavItems.filter((item) => ['dashboard', 'social', 'courses', 'meet', 'reading', 'translation', 'sensei'].includes(item.id))
       : isStarter
         ? allNavItems.filter((item) => ['dashboard', 'courses', 'meet', 'beginner', 'translation', 'sensei', 'pricing'].includes(item.id))
-        : allNavItems;
+        : allNavItems.filter((item) => item.id !== 'social');
 
   // GSAP animation for active item transitions
   useEffect(() => {
@@ -210,7 +212,9 @@ export default function Sidebar({ currentScreen, onNavigate, isOpen, onClose }: 
               {navItems.map((item) => {
                 const isActive = currentScreen === item.id;
                 const Icon = item.icon;
-                const label = t(`sidebar:modules.${item.id}`);
+                const label = isTeacher && item.id === 'dashboard'
+                  ? t('sidebar:modules.teacher')
+                  : t(`sidebar:modules.${item.id}`);
                 return (
                   <li key={item.id}>
                     <button
