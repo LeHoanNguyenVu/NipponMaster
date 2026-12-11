@@ -2,6 +2,7 @@ package com.nihongo.api.modules.teacher.meet;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
 import com.nihongo.api.modules.teacher.common.CourseSecurityLimits;
 import com.nihongo.api.modules.teacher.course.CourseRepository;
 import com.nihongo.api.modules.teacher.course.CourseRepository.CourseRow;
@@ -34,6 +35,7 @@ public class MeetService {
     private final MeetTicketStore ticketStore;
     private final MeetSignalingHandler signalingHandler;
     private final PasswordEncoder passwordEncoder;
+    private final CourseNotificationHelper notificationHelper;
 
     @Transactional
     public MeetingRoomDto createRoom(Long hostId, boolean isAdmin, CreateRoomRequest req) {
@@ -81,6 +83,17 @@ public class MeetService {
 
         RoomRow created = meetRepository.findById(roomId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không thể tải phòng học vừa tạo"));
+
+        if (classroomId != null) {
+            notificationHelper.notifyClassroomStudents(
+                    classroomId,
+                    hostId,
+                    CourseNotificationHelper.TYPE_MEETING_STARTED,
+                    "MEET",
+                    roomId,
+                    "ROOM:" + roomCode + "|" + title
+            );
+        }
         return toRoomDto(created, hostId, isAdmin);
     }
 

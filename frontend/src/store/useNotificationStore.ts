@@ -73,6 +73,7 @@ function mapRemoteNotification(n: SocialNotificationItem): NotificationItem {
   let title = `${actor} vừa tương tác với bạn`;
   let desc = n.previewText || '';
   let targetHash = '#/dashboard';
+  let screen: ScreenType = 'dashboard';
 
   switch (n.type) {
     case 'POST_REACTION':
@@ -112,6 +113,58 @@ function mapRemoteNotification(n: SocialNotificationItem): NotificationItem {
       title = `${actor} đã bình luận thước phim của bạn`;
       desc = n.previewText ? `"${n.previewText}"` : 'Mở Bảng tin để xem bình luận.';
       break;
+    case 'COURSE_NEW_MATERIAL':
+      icon = '📚';
+      title = `${actor} đã đăng học liệu mới`;
+      desc = n.previewText || 'Mở khóa học để xem tài liệu mới.';
+      screen = 'courses';
+      targetHash = n.targetId ? `#/courses/${n.targetId}` : '#/courses';
+      break;
+    case 'COURSE_NEW_QUIZ':
+      icon = '📝';
+      title = `${actor} đã tạo bài Quiz mới`;
+      desc = n.previewText || 'Mở khóa học để làm bài kiểm tra.';
+      screen = 'courses';
+      targetHash = n.targetId ? `#/courses/${n.targetId}` : '#/courses';
+      break;
+    case 'COURSE_NEW_ASSIGNMENT':
+      icon = '📤';
+      title = `${actor} đã giao bài tập mới`;
+      desc = n.previewText || 'Mở khóa học để xem yêu cầu và hạn nộp.';
+      screen = 'courses';
+      targetHash = n.targetId ? `#/courses/${n.targetId}` : '#/courses';
+      break;
+    case 'COURSE_ASSIGNMENT_GRADED':
+      icon = '🎓';
+      title = `${actor} đã chấm bài tập của bạn`;
+      desc = n.previewText || 'Mở tab Bảng điểm (Grades) để xem điểm và nhận xét.';
+      screen = 'courses';
+      targetHash = n.targetId ? `#/courses/${n.targetId}` : '#/courses';
+      break;
+    case 'COURSE_SCHEDULE_UPDATED':
+      icon = '📅';
+      title = `${actor} đã cập nhật lịch học`;
+      desc = n.previewText || 'Kiểm tra lịch học mới trên hộp Lịch.';
+      screen = 'courses';
+      targetHash = n.targetId ? `#/courses/${n.targetId}` : '#/courses';
+      break;
+    case 'COURSE_MEETING_STARTED': {
+      icon = '🎥';
+      title = `${actor} vừa mở phòng học Online`;
+      const raw = n.previewText || '';
+      if (raw.startsWith('ROOM:') && raw.includes('|')) {
+        const idx = raw.indexOf('|');
+        const roomCode = raw.slice(5, idx).trim();
+        desc = raw.slice(idx + 1).trim() || 'Nhấn để tham gia phòng học ngay';
+        screen = 'meet';
+        targetHash = roomCode ? `#/meet/${roomCode}` : '#/meet';
+      } else {
+        desc = raw || 'Nhấn để tham gia phòng học ngay';
+        screen = 'meet';
+        targetHash = '#/meet';
+      }
+      break;
+    }
     default:
       break;
   }
@@ -124,7 +177,7 @@ function mapRemoteNotification(n: SocialNotificationItem): NotificationItem {
     title,
     desc,
     time: formatNotifRelativeTime(n.createdAt),
-    screen: 'dashboard',
+    screen,
     targetHash,
     createdAt: new Date(n.createdAt).getTime(),
   };

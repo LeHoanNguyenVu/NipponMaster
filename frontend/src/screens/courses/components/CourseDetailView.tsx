@@ -7,6 +7,7 @@ import {
   Calendar as CalendarIcon,
   Check,
   ChevronDown,
+  ClipboardCheck,
   Clock,
   Copy,
   Download,
@@ -14,9 +15,9 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileCheck2,
   FileSpreadsheet,
   FileText,
-  GraduationCap,
   Link2,
   Loader2,
   Megaphone,
@@ -45,6 +46,9 @@ import MiniCalendarWidget from '../../../components/calendar/MiniCalendarWidget'
 import ScheduleEditorModal from '../../../components/calendar/ScheduleEditorModal';
 import { COVER_THEMES, formatCourseDisplayTitle } from './CoursesHub';
 import CourseItemEditorModal from './CourseItemEditorModal';
+import CourseQuizPlayerModal from './CourseQuizPlayerModal';
+import CourseAssignmentModal from './CourseAssignmentModal';
+import CourseGradesTab from './CourseGradesTab';
 
 interface CourseDetailViewProps {
   courseId: number;
@@ -70,6 +74,10 @@ function getItemVisual(item: CourseItem) {
     }
     case 'MEET_LINK':
       return { icon: Video, badge: 'PHÒNG HỌC', bg: 'bg-primary/12 text-primary border-primary/25' };
+    case 'QUIZ':
+      return { icon: ClipboardCheck, badge: 'QUIZ', bg: 'bg-violet-500/12 text-violet-700 border-violet-500/25' };
+    case 'ASSIGNMENT':
+      return { icon: FileCheck2, badge: 'BÀI TẬP', bg: 'bg-orange-500/12 text-orange-800 border-orange-500/25' };
     case 'SYSTEM_RESOURCE':
       return {
         icon: BookOpen,
@@ -112,6 +120,8 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
 
   // Item modal
   const [itemModal, setItemModal] = useState<{ open: boolean; sectionId: number; editing?: CourseItem | null } | null>(null);
+  const [activeQuizId, setActiveQuizId] = useState<number | null>(null);
+  const [activeAssignmentId, setActiveAssignmentId] = useState<number | null>(null);
 
   // Edit course settings modal
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -795,6 +805,22 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                                             >
                                               {item.title}
                                             </button>
+                                          ) : item.itemType === 'QUIZ' && item.linkedEntityId ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => setActiveQuizId(item.linkedEntityId ?? null)}
+                                              className="text-sm font-bold text-primary hover:underline text-left cursor-pointer"
+                                            >
+                                              {item.title}
+                                            </button>
+                                          ) : item.itemType === 'ASSIGNMENT' && item.linkedEntityId ? (
+                                            <button
+                                              type="button"
+                                              onClick={() => setActiveAssignmentId(item.linkedEntityId ?? null)}
+                                              className="text-sm font-bold text-primary hover:underline text-left cursor-pointer"
+                                            >
+                                              {item.title}
+                                            </button>
                                           ) : (
                                             <span className="text-sm font-bold text-on-surface">{item.title}</span>
                                           )}
@@ -837,6 +863,28 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
                                               className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline cursor-pointer"
                                             >
                                               Mở học ngay →
+                                            </button>
+                                          )}
+
+                                          {item.itemType === 'QUIZ' && item.linkedEntityId && (
+                                            <button
+                                              type="button"
+                                              onClick={() => setActiveQuizId(item.linkedEntityId ?? null)}
+                                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-violet-600/12 text-violet-800 hover:bg-violet-600/20 text-xs font-bold cursor-pointer"
+                                            >
+                                              <ClipboardCheck size={13} />
+                                              {canManage && !previewAsStudent ? 'Xem đề / Thử làm Quiz →' : 'Làm bài Quiz →'}
+                                            </button>
+                                          )}
+
+                                          {item.itemType === 'ASSIGNMENT' && item.linkedEntityId && (
+                                            <button
+                                              type="button"
+                                              onClick={() => setActiveAssignmentId(item.linkedEntityId ?? null)}
+                                              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-orange-500/15 text-orange-900 hover:bg-orange-500/25 text-xs font-bold cursor-pointer"
+                                            >
+                                              <FileCheck2 size={13} />
+                                              {canManage && !previewAsStudent ? 'Xem & Chấm bài nộp →' : 'Xem đề & Nộp bài →'}
                                             </button>
                                           )}
 
@@ -1029,13 +1077,12 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
         )}
 
         {activeTab === 'grades' && (
-          <div className="p-10 rounded-2xl bg-surface-container-lowest border border-outline-variant/50 text-center space-y-2">
-            <GraduationCap size={32} className="mx-auto text-primary/70" />
-            <h3 className="text-base font-bold text-on-surface">Bảng điểm Khóa học (Grades)</h3>
-            <p className="text-xs text-on-surface-variant max-w-md mx-auto">
-              Điểm các bài Quiz trắc nghiệm và Bài tập nộp file/Kaiwa của khóa học này sẽ tự động tổng hợp tại đây sau khi hoàn thiện Phase 5.
-            </p>
-          </div>
+          <CourseGradesTab
+            courseId={courseId}
+            previewAsStudent={previewAsStudent}
+            onOpenQuiz={(id) => setActiveQuizId(id)}
+            onOpenAssignment={(id) => setActiveAssignmentId(id)}
+          />
         )}
 
         {activeTab === 'schedule' && (
@@ -1352,6 +1399,7 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
           onSaved={() => {
             showToast('success', itemModal.editing ? 'Đã cập nhật học liệu' : 'Đã thêm học liệu mới');
             loadDetail();
+            setScheduleRefresh((n) => n + 1);
           }}
         />
       )}
@@ -1506,6 +1554,29 @@ export default function CourseDetailView({ courseId, onBack, onNavigate }: Cours
           onSaved={() => {
             setScheduleRefresh((n) => n + 1);
             showToast('success', scheduleEditor.editing ? 'Đã cập nhật buổi học' : 'Đã tạo lịch học thành công');
+          }}
+        />
+      )}
+
+      {activeQuizId !== null && (
+        <CourseQuizPlayerModal
+          quizId={activeQuizId}
+          previewAsStudent={previewAsStudent}
+          onClose={() => setActiveQuizId(null)}
+          onCompleted={() => {
+            loadDetail();
+            showToast('success', 'Đã nộp bài Quiz và tự động đánh dấu hoàn thành!');
+          }}
+        />
+      )}
+
+      {activeAssignmentId !== null && (
+        <CourseAssignmentModal
+          assignmentId={activeAssignmentId}
+          previewAsStudent={previewAsStudent}
+          onClose={() => setActiveAssignmentId(null)}
+          onUpdated={() => {
+            loadDetail();
           }}
         />
       )}

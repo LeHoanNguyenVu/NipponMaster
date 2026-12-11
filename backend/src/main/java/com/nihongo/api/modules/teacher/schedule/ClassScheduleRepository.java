@@ -99,6 +99,81 @@ public class ClassScheduleRepository {
         }
 
         sql.append(" ORDER BY s.start_time ASC, s.id ASC ");
+        List<CalendarEventDto> events = new ArrayList<>(jdbc.query(sql.toString(), EVENT_MAPPER, params.toArray()));
+        events.addAll(findDeadlineEventsForUser(
+                "public.course_assignments", "ASSIGNMENT_DUE",
+                userId, isTeacher, isAdmin, from, to, classroomId
+        ));
+        events.addAll(findDeadlineEventsForUser(
+                "public.course_quizzes", "QUIZ_DUE",
+                userId, isTeacher, isAdmin, from, to, classroomId
+        ));
+        events.sort((a, b) -> {
+            if (a.startTime() == null && b.startTime() == null) return 0;
+            if (a.startTime() == null) return 1;
+            if (b.startTime() == null) return -1;
+            return a.startTime().compareTo(b.startTime());
+        });
+        return events;
+    }
+
+    private List<CalendarEventDto> findDeadlineEventsForUser(
+            String tableName,
+            String eventType,
+            Long userId,
+            boolean isTeacher,
+            boolean isAdmin,
+            OffsetDateTime from,
+            OffsetDateTime to,
+            Long classroomId
+    ) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT t_src.id,
+                       ? AS event_type,
+                       t_src.classroom_id,
+                       c.name AS classroom_name,
+                       COALESCE(c.course_code, c.join_code) AS course_code,
+                       c.level AS jlpt_level,
+                       c.teacher_id,
+                       COALESCE(u.full_name, 'Giảng viên') AS teacher_name,
+                       t_src.title,
+                       NULL::text AS description,
+                       t_src.due_at AS start_time,
+                       t_src.due_at AS end_time,
+                       NULL::varchar AS meeting_room_code,
+                       NULL::varchar AS meeting_url,
+                       NULL::varchar AS location,
+                       NULL::varchar AS recurrence_group_id,
+                       'SCHEDULED' AS status
+                FROM %s t_src
+                JOIN public.classrooms c ON c.id = t_src.classroom_id
+                LEFT JOIN public.users u ON u.id = c.teacher_id
+                WHERE t_src.due_at IS NOT NULL
+                  AND t_src.due_at >= ? AND t_src.due_at <= ?
+                """.formatted(tableName));
+
+        List<Object> params = new ArrayList<>();
+        params.add(eventType);
+        params.add(Timestamp.from(from.toInstant()));
+        params.add(Timestamp.from(to.toInstant()));
+
+        if (classroomId != null) {
+            sql.append(" AND t_src.classroom_id = ? ");
+            params.add(classroomId);
+        }
+
+        if (!isAdmin) {
+            if (isTeacher) {
+                sql.append(" AND (c.teacher_id = ? OR EXISTS (SELECT 1 FROM public.classroom_students cs WHERE cs.classroom_id = t_src.classroom_id AND cs.student_id = ? AND COALESCE(cs.status, 'ACTIVE') = 'ACTIVE')) ");
+                params.add(userId);
+                params.add(userId);
+            } else {
+                sql.append(" AND EXISTS (SELECT 1 FROM public.classroom_students cs WHERE cs.classroom_id = t_src.classroom_id AND cs.student_id = ? AND COALESCE(cs.status, 'ACTIVE') = 'ACTIVE') ");
+                params.add(userId);
+            }
+        }
+
+        sql.append(" ORDER BY t_src.due_at ASC, t_src.id ASC ");
         return jdbc.query(sql.toString(), EVENT_MAPPER, params.toArray());
     }
 

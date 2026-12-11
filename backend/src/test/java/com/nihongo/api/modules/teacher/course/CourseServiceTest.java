@@ -1,6 +1,7 @@
 package com.nihongo.api.modules.teacher.course;
 
 import com.nihongo.api.common.exception.BusinessException;
+import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
 import com.nihongo.api.modules.teacher.course.CourseDtos.*;
 import com.nihongo.api.modules.teacher.course.CourseRepository.CourseRow;
 import com.nihongo.api.modules.teacher.course.CourseRepository.ItemRow;
@@ -29,11 +30,14 @@ class CourseServiceTest {
     @Mock
     private CourseMaterialService materialService;
 
+    @Mock
+    private CourseNotificationHelper notificationHelper;
+
     private CourseService service;
 
     @BeforeEach
     void setUp() {
-        service = new CourseService(courseRepository, materialService);
+        service = new CourseService(courseRepository, materialService, notificationHelper);
     }
 
     private CourseRow makeCourse(Long id, Long teacherId, String mode, String status, int students, int max, boolean enrolled) {

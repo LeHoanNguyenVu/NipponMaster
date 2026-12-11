@@ -218,20 +218,26 @@ export default function MiniCalendarWidget({
               <p className="text-[11px] text-outline italic">Không có lịch học trong ngày này.</p>
             ) : (
               <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
-                {selectedEvents.map((ev) => (
+                {selectedEvents.map((ev) => {
+                  const isDeadline = ev.eventType === 'ASSIGNMENT_DUE' || ev.eventType === 'QUIZ_DUE';
+                  return (
                   <div
-                    key={ev.id}
+                    key={`${ev.eventType}-${ev.id}`}
                     className="p-2.5 rounded-lg bg-surface-container-low border border-outline-variant/50 space-y-1 text-[11px]"
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="inline-flex items-center gap-1 font-extrabold text-primary">
-                        <Clock size={11} /> {formatTimeRange(ev.startTime, ev.endTime)}
+                      <span className={`inline-flex items-center gap-1 font-extrabold ${isDeadline ? 'text-amber-700' : 'text-primary'}`}>
+                        <Clock size={11} /> {isDeadline ? `Hạn chót ${new Date(ev.startTime).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })}` : formatTimeRange(ev.startTime, ev.endTime)}
                       </span>
-                      {ev.jlptLevel && (
-                        <span className="px-1.5 py-0.2 rounded bg-primary/10 text-primary font-bold text-[10px]">
-                          {ev.jlptLevel}
-                        </span>
-                      )}
+                      <span className={`px-1.5 py-0.2 rounded font-bold text-[10px] ${
+                        ev.eventType === 'ASSIGNMENT_DUE'
+                          ? 'bg-amber-500/15 text-amber-800'
+                          : ev.eventType === 'QUIZ_DUE'
+                            ? 'bg-violet-500/15 text-violet-800'
+                            : 'bg-primary/10 text-primary'
+                      }`}>
+                        {ev.eventType === 'ASSIGNMENT_DUE' ? 'Bài tập' : ev.eventType === 'QUIZ_DUE' ? 'Quiz' : (ev.jlptLevel || 'Lớp học')}
+                      </span>
                     </div>
                     <div className="font-bold text-on-surface leading-snug">{ev.title}</div>
                     <div className="text-on-surface-variant">
@@ -240,7 +246,17 @@ export default function MiniCalendarWidget({
                     <div className="text-on-surface-variant">
                       GV: <strong className="text-on-surface">{ev.teacherName}</strong>
                     </div>
-                    {ev.meetingRoomCode ? (
+                    {isDeadline ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.location.hash = `#/courses/${ev.classroomId}`;
+                        }}
+                        className="mt-1 w-full py-1.5 rounded-md bg-amber-600 text-white font-bold flex items-center justify-center gap-1 cursor-pointer hover:opacity-95"
+                      >
+                        Mở khóa học →
+                      </button>
+                    ) : ev.meetingRoomCode ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -263,7 +279,8 @@ export default function MiniCalendarWidget({
                       <div className="text-[10px] italic text-outline">Chưa gắn link phòng học</div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

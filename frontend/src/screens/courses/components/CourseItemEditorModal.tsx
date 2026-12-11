@@ -1,15 +1,24 @@
 import { useEffect, useState } from 'react';
 import {
   BookOpen,
+  ClipboardCheck,
+  FileCheck2,
   FileText,
   Link2,
   Loader2,
   Megaphone,
+  Plus,
   Search,
+  Trash2,
   Upload,
   Video,
   X,
 } from 'lucide-react';
+import {
+  assessmentApi,
+  type AssignmentSubmissionType,
+  type QuizQuestionInput,
+} from '../../../api/assessmentApi';
 import {
   courseApi,
   type CourseItem,
@@ -26,13 +35,25 @@ interface CourseItemEditorModalProps {
   onSaved: () => void;
 }
 
-const ITEM_TYPE_TABS: { type: CourseItemType; label: string; icon: typeof Megaphone }[] = [
+const ITEM_TYPE_TABS: { type: CourseItemType; label: string; icon: typeof Megaphone; createOnly?: boolean }[] = [
   { type: 'ANNOUNCEMENT', label: 'Thông báo / Thông tin', icon: Megaphone },
   { type: 'FILE', label: 'Tài liệu (PDF/DOCX/XLSX...)', icon: FileText },
   { type: 'LINK', label: 'Đường dẫn / Link', icon: Link2 },
   { type: 'MEET_LINK', label: 'Link phòng học Online', icon: Video },
   { type: 'SYSTEM_RESOURCE', label: 'Học liệu NipponMaster', icon: BookOpen },
+  { type: 'QUIZ', label: 'Quiz trắc nghiệm', icon: ClipboardCheck, createOnly: true },
+  { type: 'ASSIGNMENT', label: 'Bài tập / Kaiwa', icon: FileCheck2, createOnly: true },
 ];
+
+function emptyQuestion(): QuizQuestionInput {
+  return {
+    questionText: '',
+    options: ['', '', '', ''],
+    correctOptionIdx: 0,
+    explanation: '',
+    points: 1,
+  };
+}
 
 export default function CourseItemEditorModal({
   classroomId,
@@ -56,6 +77,20 @@ export default function CourseItemEditorModal({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Quiz builder state (Phase 5)
+  const [quizTimeLimit, setQuizTimeLimit] = useState(15);
+  const [quizMaxAttempts, setQuizMaxAttempts] = useState(2);
+  const [quizPassScore, setQuizPassScore] = useState(60);
+  const [quizDueLocal, setQuizDueLocal] = useState('');
+  const [quizShowAnswers, setQuizShowAnswers] = useState(true);
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestionInput[]>([emptyQuestion()]);
+
+  // Assignment builder state (Phase 5)
+  const [assignSubmissionType, setAssignSubmissionType] = useState<AssignmentSubmissionType>('BOTH');
+  const [assignMaxScore, setAssignMaxScore] = useState(100);
+  const [assignDueLocal, setAssignDueLocal] = useState('');
+  const [assignAllowLate, setAssignAllowLate] = useState(true);
 
   // System resource picker state
   const [resType, setResType] = useState<'READING' | 'EXAM' | 'GRAMMAR' | 'KANJI'>(
@@ -127,6 +162,79 @@ export default function CourseItemEditorModal({
       setError('Vui lòng nhập tiêu đề học liệu');
       return;
     }
+
+    // Create Quiz (Phase 5)
+    if (!editingItem && itemType === 'QUIZ') {
+      const cleanedQuestions: QuizQuestionInput[] = [];
+      for (let i = 0; i < quizQuestions.length; i++) {
+        const q = quizQuestions[i];
+        if (!q.questionText.trim()) {
+          setError(`Câu hỏi số ${i + 1} không được để trống`);
+          return;
+        }
+        const nonEmptyOpts = q.options.map((o) => o.trim()).filter(Boolean);
+        if (nonEmptyOpts.length < 2) {
+          setError(`Câu hỏi số ${i + 1} cần ít nhất 2 đáp án`);
+          return;
+        }
+        if (q.correctOptionIdx < 0 || q.correctOptionIdx >= nonEmptyOpts.length) {
+          setError(`Vui lòng chọn đáp án đúng hợp lệ cho câu hỏi số ${i + 1}`);
+          return;
+        }
+        cleanedQuestions.push({
+          questionText: q.questionText.trim(),
+          options: nonEmptyOpts,
+          correctOptionIdx: q.correctOptionIdx,
+          explanation: q.explanation?.trim() || undefined,
+          points: q.points || 1,
+        });
+      }
+      setSaving(true);
+      try {
+        await assessmentApi.createQuiz(classroomId, sectionId, {
+          title: title.trim(),
+          description: content.trim() || undefined,
+          timeLimitMinutes: quizTimeLimit,
+          maxAttempts: quizMaxAttempts,
+          passScore: quizPassScore,
+          dueAt: quizDueLocal ? new Date(quizDueLocal).toISOString() : null,
+          showAnswersAfterSubmit: quizShowAnswers,
+          visible,
+          questions: cleanedQuestions,
+        });
+        onSaved();
+        onClose();
+      } catch (err: any) {
+        setError(err?.message || 'Không thể tạo bài Quiz');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    // Create Assignment (Phase 5)
+    if (!editingItem && itemType === 'ASSIGNMENT') {
+      setSaving(true);
+      try {
+        await assessmentApi.createAssignment(classroomId, sectionId, {
+          title: title.trim(),
+          instructions: content.trim() || undefined,
+          submissionType: assignSubmissionType,
+          maxScore: assignMaxScore,
+          dueAt: assignDueLocal ? new Date(assignDueLocal).toISOString() : null,
+          allowLate: assignAllowLate,
+          visible,
+        });
+        onSaved();
+        onClose();
+      } catch (err: any) {
+        setError(err?.message || 'Không thể giao bài tập');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     if (itemType === 'FILE' && !fileUrl) {
       setError('Vui lòng tải lên một tệp tài liệu trước khi lưu');
       return;
@@ -189,7 +297,7 @@ export default function CourseItemEditorModal({
 
         {/* Item Type Selector */}
         <div className="flex flex-wrap gap-1.5">
-          {ITEM_TYPE_TABS.map((tab) => {
+          {ITEM_TYPE_TABS.filter((tab) => !editingItem || !tab.createOnly).map((tab) => {
             const Icon = tab.icon;
             const active = itemType === tab.type;
             return (
@@ -349,27 +457,249 @@ export default function CourseItemEditorModal({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="VD: Đề cương môn học N3 / Thông báo buổi học tuần 1..."
+              placeholder={
+                itemType === 'QUIZ'
+                  ? 'VD: Mini-Quiz Tuần 1 — Trợ từ に / で'
+                  : itemType === 'ASSIGNMENT'
+                    ? 'VD: Bài tập luyện nói Kaiwa giới thiệu bản thân'
+                    : 'VD: Đề cương môn học N3 / Thông báo buổi học tuần 1...'
+              }
               className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface focus:outline-none focus:border-primary"
             />
           </div>
 
           <div>
             <label className="block text-xs font-bold text-on-surface mb-1">
-              {itemType === 'ANNOUNCEMENT' ? 'Nội dung chi tiết (hiện trực tiếp trong thẻ)' : 'Ghi chú / hướng dẫn kèm theo (tùy chọn)'}
+              {itemType === 'ANNOUNCEMENT'
+                ? 'Nội dung chi tiết (hiện trực tiếp trong thẻ)'
+                : itemType === 'ASSIGNMENT'
+                  ? 'Đề bài & Hướng dẫn nộp bài'
+                  : 'Ghi chú / hướng dẫn kèm theo (tùy chọn)'}
             </label>
             <textarea
-              rows={itemType === 'ANNOUNCEMENT' ? 5 : 3}
+              rows={itemType === 'ANNOUNCEMENT' || itemType === 'ASSIGNMENT' ? 4 : 3}
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder={
                 itemType === 'ANNOUNCEMENT'
                   ? 'Giảng viên phụ trách: ...\nEmail: ...\nNhóm Zalo / Lưu ý cho học viên...'
-                  : 'Mô tả ngắn hoặc yêu cầu đọc trước khi vào lớp...'
+                  : itemType === 'ASSIGNMENT'
+                    ? 'Yêu cầu học viên viết đoạn văn 150 chữ hoặc thu âm bài nói 1 phút...'
+                    : 'Mô tả ngắn hoặc yêu cầu đọc trước khi vào lớp...'
               }
               className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface focus:outline-none focus:border-primary"
             />
           </div>
+
+          {/* Quiz Builder Fields */}
+          {!editingItem && itemType === 'QUIZ' && (
+            <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/50 space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div>
+                  <label className="block font-bold text-on-surface mb-1">Thời gian (phút)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={180}
+                    value={quizTimeLimit}
+                    onChange={(e) => setQuizTimeLimit(Number(e.target.value) || 15)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-on-surface mb-1">Số lượt tối đa</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={quizMaxAttempts}
+                    onChange={(e) => setQuizMaxAttempts(Number(e.target.value) || 2)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-on-surface mb-1">Điểm đạt (%)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={quizPassScore}
+                    onChange={(e) => setQuizPassScore(Number(e.target.value) || 60)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-on-surface mb-1">Hạn chót (tùy chọn)</label>
+                  <input
+                    type="datetime-local"
+                    value={quizDueLocal}
+                    onChange={(e) => setQuizDueLocal(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded-lg border border-outline-variant bg-surface text-[11px]"
+                  />
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={quizShowAnswers}
+                  onChange={(e) => setQuizShowAnswers(e.target.checked)}
+                  className="accent-primary"
+                />
+                Hiển thị đáp án & giải thích ngay sau khi học viên nộp bài
+              </label>
+
+              <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                {quizQuestions.map((q, qIdx) => (
+                  <div key={qIdx} className="p-3 rounded-xl bg-surface border border-outline-variant/60 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-primary">Câu hỏi {qIdx + 1}</span>
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex items-center gap-1 text-[11px]">
+                          Điểm:
+                          <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={q.points || 1}
+                            onChange={(e) => {
+                              const next = [...quizQuestions];
+                              next[qIdx] = { ...q, points: Number(e.target.value) || 1 };
+                              setQuizQuestions(next);
+                            }}
+                            className="w-12 px-1.5 py-0.5 rounded border border-outline-variant bg-surface-container-lowest text-center"
+                          />
+                        </label>
+                        {quizQuestions.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setQuizQuestions(quizQuestions.filter((_, i) => i !== qIdx))}
+                            className="text-outline hover:text-error cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={q.questionText}
+                      onChange={(e) => {
+                        const next = [...quizQuestions];
+                        next[qIdx] = { ...q, questionText: e.target.value };
+                        setQuizQuestions(next);
+                      }}
+                      placeholder="Nhập nội dung câu hỏi tiếng Nhật / ngữ pháp..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest"
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      {q.options.map((opt, optIdx) => (
+                        <div key={optIdx} className="flex items-center gap-1.5">
+                          <input
+                            type="radio"
+                            name={`correct-${qIdx}`}
+                            checked={q.correctOptionIdx === optIdx}
+                            onChange={() => {
+                              const next = [...quizQuestions];
+                              next[qIdx] = { ...q, correctOptionIdx: optIdx };
+                              setQuizQuestions(next);
+                            }}
+                            title="Chọn làm đáp án đúng"
+                            className="accent-primary"
+                          />
+                          <input
+                            type="text"
+                            value={opt}
+                            onChange={(e) => {
+                              const next = [...quizQuestions];
+                              const opts = [...q.options];
+                              opts[optIdx] = e.target.value;
+                              next[qIdx] = { ...q, options: opts };
+                              setQuizQuestions(next);
+                            }}
+                            placeholder={`Đáp án ${String.fromCharCode(65 + optIdx)}${optIdx < 2 ? ' *' : ''}`}
+                            className="flex-1 px-2 py-1 rounded-lg border border-outline-variant bg-surface-container-lowest"
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    <input
+                      type="text"
+                      value={q.explanation || ''}
+                      onChange={(e) => {
+                        const next = [...quizQuestions];
+                        next[qIdx] = { ...q, explanation: e.target.value };
+                        setQuizQuestions(next);
+                      }}
+                      placeholder="Giải thích đáp án (tùy chọn)"
+                      className="w-full px-2.5 py-1 rounded-lg border border-outline-variant/60 bg-surface-container-lowest text-[11px]"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setQuizQuestions([...quizQuestions, emptyQuestion()])}
+                className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline cursor-pointer"
+              >
+                <Plus size={14} /> Thêm câu hỏi mới
+              </button>
+            </div>
+          )}
+
+          {/* Assignment Builder Fields */}
+          {!editingItem && itemType === 'ASSIGNMENT' && (
+            <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/50 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block font-bold text-on-surface mb-1">Hình thức nộp bài</label>
+                  <select
+                    value={assignSubmissionType}
+                    onChange={(e) => setAssignSubmissionType(e.target.value as AssignmentSubmissionType)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface"
+                  >
+                    <option value="BOTH">Văn bản + Tệp / Ghi âm</option>
+                    <option value="TEXT">Chỉ văn bản</option>
+                    <option value="FILE">Nộp tệp (PDF/DOCX/Ảnh)</option>
+                    <option value="AUDIO">Ghi âm luyện nói Kaiwa</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-on-surface mb-1">Thang điểm tối đa</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={assignMaxScore}
+                    onChange={(e) => setAssignMaxScore(Number(e.target.value) || 100)}
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-outline-variant bg-surface"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-on-surface mb-1">Hạn nộp (hiện lên Lịch)</label>
+                  <input
+                    type="datetime-local"
+                    value={assignDueLocal}
+                    onChange={(e) => setAssignDueLocal(e.target.value)}
+                    className="w-full px-2 py-1.5 rounded-lg border border-outline-variant bg-surface text-[11px]"
+                  />
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 font-semibold text-on-surface cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={assignAllowLate}
+                  onChange={(e) => setAssignAllowLate(e.target.checked)}
+                  className="accent-primary"
+                />
+                Cho phép học viên nộp muộn sau hạn (sẽ gắn nhãn Nộp muộn)
+              </label>
+            </div>
+          )}
 
           <label className="inline-flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer">
             <input

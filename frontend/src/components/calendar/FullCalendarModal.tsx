@@ -218,19 +218,21 @@ export default function FullCalendarModal({
                 Không có buổi học nào trong ngày này.
               </p>
             ) : (
-              selectedEvents.map((ev) => (
+              selectedEvents.map((ev) => {
+                const isDeadline = ev.eventType === 'ASSIGNMENT_DUE' || ev.eventType === 'QUIZ_DUE';
+                return (
                 <div
-                  key={ev.id}
+                  key={`${ev.eventType}-${ev.id}`}
                   className="p-3.5 rounded-xl bg-surface-container-lowest border border-outline-variant/50 space-y-2 shadow-2xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-primary">
-                        <Clock size={12} /> {formatTimeRange(ev.startTime, ev.endTime)}
+                      <span className={`inline-flex items-center gap-1 text-[11px] font-bold ${isDeadline ? 'text-amber-700' : 'text-primary'}`}>
+                        <Clock size={12} /> {isDeadline ? `Hạn chót ${new Date(ev.startTime).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })}` : formatTimeRange(ev.startTime, ev.endTime)}
                       </span>
                       <h4 className="text-xs font-extrabold text-on-surface mt-0.5">{ev.title}</h4>
                     </div>
-                    {canManage && (
+                    {canManage && !isDeadline && (
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
@@ -262,7 +264,18 @@ export default function FullCalendarModal({
                     {ev.description && <p className="pt-1 leading-relaxed">{ev.description}</p>}
                   </div>
 
-                  {ev.meetingRoomCode ? (
+                  {isDeadline ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        window.location.hash = `#/courses/${ev.classroomId}`;
+                      }}
+                      className="w-full py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      {ev.eventType === 'QUIZ_DUE' ? 'Mở khóa học làm Quiz →' : 'Mở khóa học nộp bài →'}
+                    </button>
+                  ) : ev.meetingRoomCode ? (
                     <button
                       type="button"
                       onClick={() => {
@@ -286,7 +299,8 @@ export default function FullCalendarModal({
                     <div className="text-[11px] italic text-outline">Chưa gắn link phòng học</div>
                   )}
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

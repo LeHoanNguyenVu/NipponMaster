@@ -2,6 +2,7 @@ package com.nihongo.api.modules.teacher.course;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
 import com.nihongo.api.modules.teacher.common.CourseSecurityLimits;
 import com.nihongo.api.modules.teacher.course.CourseDtos.*;
 import com.nihongo.api.modules.teacher.course.CourseRepository.CourseRow;
@@ -32,6 +33,7 @@ public class CourseService {
 
     private final CourseRepository courseRepository;
     private final CourseMaterialService materialService;
+    private final CourseNotificationHelper notificationHelper;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -291,7 +293,7 @@ public class CourseService {
     public CourseItemDto createItem(Long sectionId, Long actorId, boolean isAdmin, UpsertItemRequest req) {
         SectionRow section = courseRepository.findSectionById(sectionId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phần học"));
-        requireManageCourse(section.classroomId(), actorId, isAdmin);
+        CourseRow course = requireManageCourse(section.classroomId(), actorId, isAdmin);
 
         ValidatedItem v = validateItemRequest(req, true);
         Long id = courseRepository.insertItem(
@@ -301,6 +303,17 @@ public class CourseService {
         );
         ItemRow saved = courseRepository.findItemById(id, actorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không thể tải học liệu vừa tạo"));
+
+        if (v.visible() && !"QUIZ".equals(v.itemType()) && !"ASSIGNMENT".equals(v.itemType())) {
+            notificationHelper.notifyClassroomStudents(
+                    section.classroomId(),
+                    actorId,
+                    CourseNotificationHelper.TYPE_NEW_MATERIAL,
+                    "COURSE",
+                    section.classroomId(),
+                    "[" + course.name() + "] Học liệu mới: " + v.title()
+            );
+        }
         return toItemDto(saved);
     }
 

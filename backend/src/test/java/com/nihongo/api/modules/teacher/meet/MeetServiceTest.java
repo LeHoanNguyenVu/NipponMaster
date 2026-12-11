@@ -1,6 +1,7 @@
 package com.nihongo.api.modules.teacher.meet;
 
 import com.nihongo.api.common.exception.BusinessException;
+import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
 import com.nihongo.api.modules.teacher.course.CourseRepository;
 import com.nihongo.api.modules.teacher.meet.MeetRepository.RoomRow;
 import com.nihongo.api.modules.teacher.meet.MeetRepository.UserProfileRow;
@@ -36,6 +37,9 @@ class MeetServiceTest {
     @Mock
     private MeetSignalingHandler signalingHandler;
 
+    @Mock
+    private CourseNotificationHelper notificationHelper;
+
     private MeetTicketStore ticketStore;
     private BCryptPasswordEncoder encoder;
     private MeetService service;
@@ -44,7 +48,7 @@ class MeetServiceTest {
     void setUp() {
         ticketStore = new MeetTicketStore(redisTemplate);
         encoder = new BCryptPasswordEncoder();
-        service = new MeetService(meetRepository, courseRepository, ticketStore, signalingHandler, encoder);
+        service = new MeetService(meetRepository, courseRepository, ticketStore, signalingHandler, encoder, notificationHelper);
     }
 
     private RoomRow makeRoom(String code, Long hostId, Long classroomId, String accessMode, String passcodeHash, String status) {

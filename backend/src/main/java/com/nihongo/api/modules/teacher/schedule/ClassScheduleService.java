@@ -2,6 +2,7 @@ package com.nihongo.api.modules.teacher.schedule;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
 import com.nihongo.api.modules.teacher.common.CourseSecurityLimits;
 import com.nihongo.api.modules.teacher.course.CourseRepository;
 import com.nihongo.api.modules.teacher.course.CourseRepository.CourseRow;
@@ -22,6 +23,7 @@ public class ClassScheduleService {
 
     private final ClassScheduleRepository scheduleRepository;
     private final CourseRepository courseRepository;
+    private final CourseNotificationHelper notificationHelper;
 
     @Transactional(readOnly = true)
     public List<CalendarEventDto> getEvents(
@@ -87,6 +89,16 @@ public class ClassScheduleService {
             );
             scheduleRepository.findById(id).ifPresent(created::add);
         }
+        if (!created.isEmpty()) {
+            String summary = slots.size() > 1
+                    ? "[" + course.name() + "] Thêm " + slots.size() + " buổi học mới: " + title
+                    : "[" + course.name() + "] Lịch học mới: " + title;
+            notificationHelper.notifyClassroomStudents(
+                    classroomId, actorId,
+                    CourseNotificationHelper.TYPE_SCHEDULE_UPDATED,
+                    "COURSE", classroomId, summary
+            );
+        }
         return created;
     }
 
@@ -99,7 +111,7 @@ public class ClassScheduleService {
     ) {
         CalendarEventDto existing = scheduleRepository.findById(scheduleId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy buổi học"));
-        requireManageCourse(existing.classroomId(), actorId, isAdmin);
+        CourseRow course = requireManageCourse(existing.classroomId(), actorId, isAdmin);
 
         if (req == null) {
             throw new BusinessException("Dữ liệu cập nhật không hợp lệ");
@@ -120,6 +132,12 @@ public class ClassScheduleService {
         String status = normalizeStatus(req.status(), existing.status());
 
         scheduleRepository.update(scheduleId, title, desc, start, end, roomCode, meetUrl, location, status);
+        notificationHelper.notifyClassroomStudents(
+                existing.classroomId(), actorId,
+                CourseNotificationHelper.TYPE_SCHEDULE_UPDATED,
+                "COURSE", existing.classroomId(),
+                "[" + course.name() + "] Cập nhật lịch học: " + title
+        );
         return scheduleRepository.findById(scheduleId).orElse(existing);
     }
 
