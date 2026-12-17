@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   Clock,
@@ -234,9 +235,9 @@ export default function CourseAssignmentModal({
   const showFileUpload = assignment && assignment.submissionType !== 'TEXT';
   const showAudioRecorder = assignment && (assignment.submissionType === 'AUDIO' || assignment.submissionType === 'BOTH');
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
@@ -616,6 +617,7 @@ export default function CourseAssignmentModal({
           ) : null}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

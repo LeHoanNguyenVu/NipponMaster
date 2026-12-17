@@ -4,7 +4,7 @@ import {
   Users, TrendingUp, PlusCircle,
   UserPlus, Copy, Check, Sparkles,
   GraduationCap, FileText, BookOpen,
-  Languages, Shapes, BookType, ShieldCheck, Video, Globe, Wallet
+  Shapes, BookType, ShieldCheck, Video, Globe, Wallet
 } from 'lucide-react';
 import ExamBuilderStudio from './ExamBuilderStudio';
 import ContentCmsStudio from './teacher/ContentCmsStudio';
@@ -92,7 +92,7 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
       const ctx = gsap.context(() => {
         gsap.fromTo('.gsap-fade-tab',
           { opacity: 0, y: 15 },
-          { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }
+          { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out', clearProps: 'transform' }
         );
       }, containerRef);
       return () => ctx.revert();
@@ -385,15 +385,12 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
                 </div>
                 <h3 className="text-xl font-bold text-on-surface mb-2">Soạn thảo bài học mới</h3>
                 <p className="text-sm text-on-surface-variant leading-relaxed">
-                  Bổ sung ngay các Từ vựng, Hán tự, Ngữ pháp phong phú trực tiếp vào kho học liệu của hệ thống cho học viên.
+                  Bổ sung ngay Hán tự Kanji, Ngữ pháp và Đề thi JLPT trực tiếp vào kho học liệu của hệ thống cho học viên.
                 </p>
               </div>
 
               <div className="space-y-2">
-                <Button variant="primary" className="w-full" icon={<Languages size={16} />} onClick={() => setActiveTab('studio')}>
-                  Soạn Từ vựng mới
-                </Button>
-                <Button variant="secondary" className="w-full" icon={<Shapes size={16} />} onClick={() => setActiveTab('studio')}>
+                <Button variant="primary" className="w-full" icon={<Shapes size={16} />} onClick={() => setActiveTab('studio')}>
                   Soạn Chữ Hán mới
                 </Button>
                 <Button variant="secondary" className="w-full" icon={<BookType size={16} />} onClick={() => setActiveTab('studio')}>

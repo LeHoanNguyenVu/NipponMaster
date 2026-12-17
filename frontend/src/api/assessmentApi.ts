@@ -166,7 +166,10 @@ export interface CourseGradesDto {
 }
 
 function unwrap<T>(res: any): T {
-  return (res?.data?.data ?? res?.data) as T;
+  if (res && typeof res === 'object' && 'data' in res) {
+    return res.data as T;
+  }
+  return res as T;
 }
 
 export const assessmentApi = {
@@ -239,7 +242,7 @@ export const assessmentApi = {
     const res = await axiosClient.get(`/teacher/courses/${classroomId}/grades/export`, {
       responseType: 'blob',
     });
-    const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+    const blob = res instanceof Blob ? res : new Blob([res as any], { type: 'text/csv;charset=utf-8;' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

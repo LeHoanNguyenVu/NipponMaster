@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Check,
@@ -653,12 +654,12 @@ export default function MeetRoomScreen({ roomCode, onExit }: MeetRoomScreenProps
 
   const gridColsClass =
     totalCount <= 1
-      ? 'grid-cols-1 max-w-4xl mx-auto'
+      ? 'grid-cols-1 w-full max-w-4xl mx-auto'
       : totalCount === 2
-        ? 'grid-cols-1 md:grid-cols-2'
+        ? 'grid-cols-1 md:grid-cols-2 w-full'
         : totalCount <= 4
-          ? 'grid-cols-1 sm:grid-cols-2'
-          : 'grid-cols-2 lg:grid-cols-3';
+          ? 'grid-cols-1 sm:grid-cols-2 w-full'
+          : 'grid-cols-2 lg:grid-cols-3 w-full';
 
   const sortedPeersForRoster = [...peers].sort((a, b) => Number(b.handRaised) - Number(a.handRaised));
 
@@ -765,29 +766,36 @@ export default function MeetRoomScreen({ roomCode, onExit }: MeetRoomScreenProps
               </div>
             </div>
           ) : (
-            <div className={`flex-1 grid ${gridColsClass} gap-3 auto-rows-fr`}>
-              <VideoStreamTile
-                stream={localStream}
-                muted
-                mirrored={!screenSharing}
-                name={selfName}
-                isHost={isHost}
-                micOn={micOn}
-                camOn={camOn || screenSharing}
-                handRaised={handRaised}
-              />
-              {peers.map((p) => (
+            <div
+              className={`w-full flex-1 grid ${gridColsClass} gap-3 ${
+                totalCount <= 1 ? 'place-items-center' : 'auto-rows-fr'
+              }`}
+            >
+              <div className={totalCount <= 1 ? 'w-full aspect-video max-h-[calc(100vh-180px)]' : 'w-full h-full min-h-[220px]'}>
                 <VideoStreamTile
-                  key={p.peerId}
-                  stream={p.stream}
-                  name={p.fullName}
-                  isHost={p.isHost}
-                  micOn={p.micOn}
-                  camOn={p.camOn || p.screenSharing}
-                  handRaised={p.handRaised}
-                  pinned={pinnedPeerId === p.peerId}
-                  onTogglePin={() => setPinnedPeerId((prev) => (prev === p.peerId ? null : p.peerId))}
+                  stream={localStream}
+                  muted
+                  mirrored={!screenSharing}
+                  name={selfName}
+                  isHost={isHost}
+                  micOn={micOn}
+                  camOn={camOn || screenSharing}
+                  handRaised={handRaised}
                 />
+              </div>
+              {peers.map((p) => (
+                <div key={p.peerId} className="w-full h-full min-h-[220px]">
+                  <VideoStreamTile
+                    stream={p.stream}
+                    name={p.fullName}
+                    isHost={p.isHost}
+                    micOn={p.micOn}
+                    camOn={p.camOn || p.screenSharing}
+                    handRaised={p.handRaised}
+                    pinned={pinnedPeerId === p.peerId}
+                    onTogglePin={() => setPinnedPeerId((prev) => (prev === p.peerId ? null : p.peerId))}
+                  />
+                </div>
               ))}
             </div>
           )}
@@ -1148,14 +1156,14 @@ export default function MeetRoomScreen({ roomCode, onExit }: MeetRoomScreenProps
       </footer>
 
       {/* Host Leave vs End For All Dialog */}
-      {showLeaveConfirm && isHost && (
+      {showLeaveConfirm && isHost && createPortal(
         <div
-          className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/65 flex items-center justify-center p-4"
           onClick={() => setShowLeaveConfirm(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-sm w-full rounded-2xl bg-[#2d2f33] border border-white/15 p-6 space-y-4 text-center"
+            className="max-w-sm w-full rounded-2xl bg-[#2d2f33] border border-white/15 p-6 space-y-4 text-center text-white"
           >
             <h3 className="text-base font-extrabold">Bạn muốn rời hay kết thúc buổi học?</h3>
             <p className="text-xs text-white/70">
@@ -1185,7 +1193,8 @@ export default function MeetRoomScreen({ roomCode, onExit }: MeetRoomScreenProps
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

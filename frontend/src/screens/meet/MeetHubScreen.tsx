@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Copy,
@@ -241,9 +242,9 @@ export default function MeetHubScreen({ onEnterRoom }: MeetHubScreenProps) {
       </div>
 
       {/* Create Room Modal */}
-      {showCreate && (
+      {showCreate && createPortal(
         <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 overflow-y-auto"
           onClick={() => !creating && setShowCreate(false)}
         >
           <form
@@ -355,7 +356,8 @@ export default function MeetHubScreen({ onEnterRoom }: MeetHubScreenProps) {
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

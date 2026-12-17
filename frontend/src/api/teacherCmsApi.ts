@@ -102,4 +102,18 @@ export const teacherCmsApi = {
     axiosClient.get(`/teacher/analytics/classes/${classroomId}/gradebook`),
   exportGradebookCsvUrl: (classroomId: number) =>
     `${axiosClient.defaults.baseURL || '/api/v1'}/teacher/analytics/classes/${classroomId}/export`,
+  downloadGradebookCsv: async (classroomId: number): Promise<void> => {
+    const res = await axiosClient.get(`/teacher/analytics/classes/${classroomId}/export`, {
+      responseType: 'blob',
+    });
+    const blob = res instanceof Blob ? res : new Blob([res as any], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `gradebook_class_${classroomId}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
 };

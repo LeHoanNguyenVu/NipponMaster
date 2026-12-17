@@ -64,8 +64,13 @@ export const COVER_THEMES: Record<string, { label: string; gradient: string; pat
 
 export function formatCourseDisplayTitle(course: CourseCard): string {
   const parts: string[] = [];
-  if (course.semester) parts.push(`[${course.semester}]`);
-  if (course.courseCode) parts.push(`[${course.courseCode}]`);
+  const nameLower = (course.name || '').toLowerCase();
+  if (course.semester && !nameLower.includes(`[${course.semester.toLowerCase()}]`)) {
+    parts.push(`[${course.semester}]`);
+  }
+  if (course.courseCode && !nameLower.includes(`[${course.courseCode.toLowerCase()}]`)) {
+    parts.push(`[${course.courseCode}]`);
+  }
   parts.push(course.name);
   return parts.join(' - ');
 }

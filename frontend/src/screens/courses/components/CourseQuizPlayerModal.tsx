@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Award,
   CheckCircle2,
@@ -116,9 +117,9 @@ export default function CourseQuizPlayerModal({
   const answeredCount = useMemo(() => Object.keys(answers).length, [answers]);
   const isTeacherPreview = Boolean(quiz?.canManage && !previewAsStudent);
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
       onClick={() => !taking && onClose()}
     >
       <div
@@ -464,6 +465,7 @@ export default function CourseQuizPlayerModal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

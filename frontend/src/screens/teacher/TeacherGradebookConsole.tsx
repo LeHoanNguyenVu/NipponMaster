@@ -40,11 +40,13 @@ export default function TeacherGradebookConsole() {
           axiosClient.get('/teacher/classes'),
         ]);
 
-        if (overviewRes.data?.data) {
-          setOverview(overviewRes.data.data);
+        const ovData = (overviewRes as any)?.data ?? overviewRes;
+        if (ovData && typeof ovData === 'object' && 'totalClassrooms' in ovData) {
+          setOverview(ovData);
         }
 
-        const clsList = classesRes.data?.data || classesRes.data || [];
+        const rawCls = (classesRes as any)?.data ?? classesRes;
+        const clsList = Array.isArray(rawCls) ? rawCls : [];
         setClassrooms(clsList);
 
         if (clsList.length > 0) {
@@ -67,9 +69,10 @@ export default function TeacherGradebookConsole() {
     const fetchGradebook = async () => {
       try {
         setLoadingGradebook(true);
-        const res = await teacherCmsApi.getClassroomGradebook(selectedClassId);
-        if (res.data?.data) {
-          setGradebook(res.data.data);
+        const res: any = await teacherCmsApi.getClassroomGradebook(selectedClassId);
+        const gbData = res?.data ?? res;
+        if (gbData && typeof gbData === 'object' && 'classroomId' in gbData) {
+          setGradebook(gbData);
         }
       } catch (err) {
         console.error(err);
@@ -81,11 +84,14 @@ export default function TeacherGradebookConsole() {
     fetchGradebook();
   }, [selectedClassId]);
 
-  // CSV Export Trigger
-  const handleExportCsv = () => {
+  // CSV Export Trigger (gửi kèm JWT qua axiosClient thay vì window.open để tránh 401)
+  const handleExportCsv = async () => {
     if (!selectedClassId) return;
-    const url = teacherCmsApi.exportGradebookCsvUrl(selectedClassId);
-    window.open(url, '_blank');
+    try {
+      await teacherCmsApi.downloadGradebookCsv(selectedClassId);
+    } catch (err) {
+      console.error('Export CSV failed:', err);
+    }
   };
 
   const filteredStudents = (gradebook?.students || []).filter((s) => {

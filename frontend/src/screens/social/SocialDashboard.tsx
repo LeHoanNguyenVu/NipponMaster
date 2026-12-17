@@ -51,10 +51,10 @@ interface SocialDashboardProps {
 
 function parseViewFromHash(): SocialViewMode {
   const hash = window.location.hash.toLowerCase();
-  if (hash.startsWith('#/dashboard/profile')) return 'profile';
-  if (hash.startsWith('#/dashboard/friends')) return 'friends';
-  if (hash.startsWith('#/dashboard/saved')) return 'saved';
-  if (hash.startsWith('#/dashboard/groups')) return 'groups';
+  if (hash.startsWith('#/dashboard/profile') || hash.startsWith('#/social/profile')) return 'profile';
+  if (hash.startsWith('#/dashboard/friends') || hash.startsWith('#/social/friends')) return 'friends';
+  if (hash.startsWith('#/dashboard/saved') || hash.startsWith('#/social/saved')) return 'saved';
+  if (hash.startsWith('#/dashboard/groups') || hash.startsWith('#/social/groups')) return 'groups';
   return 'feed';
 }
 
@@ -366,7 +366,8 @@ export default function SocialDashboard({
   const switchView = (view: SocialViewMode, author: SocialAuthor | null = null) => {
     setActiveView(view);
     setViewingAuthor(author);
-    const targetHash = view === 'feed' ? '#/dashboard' : `#/dashboard/${view}`;
+    const baseHash = window.location.hash.toLowerCase().startsWith('#/social') ? '#/social' : '#/dashboard';
+    const targetHash = view === 'feed' ? baseHash : `${baseHash}/${view}`;
     if (window.location.hash !== targetHash) {
       window.location.hash = targetHash;
     }

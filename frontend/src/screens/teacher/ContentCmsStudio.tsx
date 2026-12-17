@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  BookOpen,
   Search,
   Plus,
   Edit2,
@@ -17,12 +17,12 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import axiosClient from '../../api/axiosClient';
-import { teacherCmsApi, type CreateVocabularyPayload, type CreateKanjiPayload, type CreateGrammarPayload } from '../../api/teacherCmsApi';
+import { teacherCmsApi, type CreateKanjiPayload, type CreateGrammarPayload } from '../../api/teacherCmsApi';
 
 const JLPT_LEVELS = ['N5', 'N4', 'N3', 'N2', 'N1'] as const;
 
 export default function ContentCmsStudio() {
-  const [activeTab, setActiveTab] = useState<'vocab' | 'kanji' | 'grammar'>('vocab');
+  const [activeTab, setActiveTab] = useState<'kanji' | 'grammar'>('kanji');
   const [selectedLevel, setSelectedLevel] = useState<'N5' | 'N4' | 'N3' | 'N2' | 'N1'>('N5');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -35,17 +35,6 @@ export default function ContentCmsStudio() {
   const [saving, setSaving] = useState(false);
 
   // Form Fields
-  const [vocabForm, setVocabForm] = useState<CreateVocabularyPayload>({
-    word: '',
-    reading: '',
-    meaning: '',
-    exampleSentence: '',
-    exampleMeaning: '',
-    jlptLevel: 'N5',
-    wordType: 'NOUN',
-    topic: 'GENERAL',
-  });
-
   const [kanjiForm, setKanjiForm] = useState<CreateKanjiPayload>({
     character: '',
     meaning: '',
@@ -71,18 +60,17 @@ export default function ContentCmsStudio() {
     try {
       setLoading(true);
       setDataList([]);
-      let endpoint = '/vocabulary/search';
-      if (activeTab === 'kanji') endpoint = '/kanjis/search';
-      if (activeTab === 'grammar') endpoint = '/grammar/search';
+      const endpoint = activeTab === 'kanji' ? '/kanjis/search' : '/grammars/search';
 
-      const res = await axiosClient.get(endpoint, {
+      const res: any = await axiosClient.get(endpoint, {
         params: { level: selectedLevel, keyword: searchQuery, size: 100 },
       });
 
-      let items = [];
-      if (res.data?.page?.content) items = res.data.page.content;
-      else if (res.data?.content) items = res.data.content;
-      else if (Array.isArray(res.data)) items = res.data;
+      const payload = res?.data ?? res;
+      let items: any[] = [];
+      if (payload?.page?.content) items = payload.page.content;
+      else if (payload?.content) items = payload.content;
+      else if (Array.isArray(payload)) items = payload;
 
       setDataList(items);
     } catch (err) {
@@ -100,7 +88,6 @@ export default function ContentCmsStudio() {
 
   const handleOpenAddModal = () => {
     setEditingItem(null);
-    setVocabForm({ word: '', reading: '', meaning: '', exampleSentence: '', exampleMeaning: '', jlptLevel: selectedLevel, wordType: 'NOUN', topic: 'GENERAL' });
     setKanjiForm({ character: '', meaning: '', onReading: '', kunReading: '', strokeCount: 5, radical: '', relatedWords: '', jlptLevel: selectedLevel });
     setGrammarForm({ title: '', structure: '', meaning: '', usageNotes: '', exampleSentences: '', jlptLevel: selectedLevel });
     setIsModalOpen(true);
@@ -108,18 +95,7 @@ export default function ContentCmsStudio() {
 
   const handleOpenEditModal = (item: any) => {
     setEditingItem(item);
-    if (activeTab === 'vocab') {
-      setVocabForm({
-        word: item.word || '',
-        reading: item.reading || '',
-        meaning: item.meaning || '',
-        exampleSentence: item.exampleSentence || '',
-        exampleMeaning: item.exampleMeaning || '',
-        jlptLevel: item.jlptLevel || selectedLevel,
-        wordType: item.wordType || 'NOUN',
-        topic: item.topic || 'GENERAL',
-      });
-    } else if (activeTab === 'kanji') {
+    if (activeTab === 'kanji') {
       setKanjiForm({
         character: item.character || '',
         meaning: item.meaning || '',
@@ -149,15 +125,7 @@ export default function ContentCmsStudio() {
       setSaving(true);
       setMessage(null);
 
-      if (activeTab === 'vocab') {
-        if (editingItem) {
-          await teacherCmsApi.updateVocabulary(editingItem.id, vocabForm);
-          setMessage({ type: 'success', text: `Đã cập nhật từ vựng [${vocabForm.word}] thành công!` });
-        } else {
-          await teacherCmsApi.createVocabulary(vocabForm);
-          setMessage({ type: 'success', text: `Đã tạo mới từ vựng [${vocabForm.word}] thành công!` });
-        }
-      } else if (activeTab === 'kanji') {
+      if (activeTab === 'kanji') {
         if (editingItem) {
           await teacherCmsApi.updateKanji(editingItem.id, kanjiForm);
           setMessage({ type: 'success', text: `Đã cập nhật Kanji [${kanjiForm.character}] thành công!` });
@@ -179,7 +147,7 @@ export default function ContentCmsStudio() {
       fetchData();
     } catch (err: any) {
       console.error(err);
-      setMessage({ type: 'error', text: err.response?.data?.message || 'Có lỗi xảy ra khi lưu nội dung.' });
+      setMessage({ type: 'error', text: err?.message || err?.response?.data?.message || 'Có lỗi xảy ra khi lưu nội dung.' });
     } finally {
       setSaving(false);
     }
@@ -188,7 +156,6 @@ export default function ContentCmsStudio() {
   const handleDelete = async (id: number, titleStr: string) => {
     if (!window.confirm(`Bạn có chắc chắn muốn xóa [${titleStr}]?`)) return;
     try {
-      if (activeTab === 'vocab') await teacherCmsApi.deleteVocabulary(id);
       if (activeTab === 'kanji') await teacherCmsApi.deleteKanji(id);
       if (activeTab === 'grammar') await teacherCmsApi.deleteGrammar(id);
 
@@ -203,7 +170,6 @@ export default function ContentCmsStudio() {
   const filteredItems = dataList.filter((item) => {
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
-    if (activeTab === 'vocab') return item.word?.toLowerCase().includes(q) || item.meaning?.toLowerCase().includes(q) || item.reading?.toLowerCase().includes(q);
     if (activeTab === 'kanji') return item.character?.includes(q) || item.meaning?.toLowerCase().includes(q);
     return (item.pattern || item.title)?.toLowerCase().includes(q) || item.meaning?.toLowerCase().includes(q);
   });
@@ -219,7 +185,7 @@ export default function ContentCmsStudio() {
           </div>
           <h1 className="text-2xl font-black text-on-surface">Quản Lý Thư Viện Bài Học</h1>
           <p className="text-sm text-on-surface-variant mt-1 font-medium">
-            Thêm mới, cập nhật từ vựng, Hán tự Kanji và cấu trúc ngữ pháp cho toàn bộ cấp độ N5 - N1.
+            Thêm mới, cập nhật Hán tự Kanji và cấu trúc ngữ pháp cho toàn bộ cấp độ N5 - N1.
           </p>
         </div>
 
@@ -247,14 +213,6 @@ export default function ContentCmsStudio() {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-surface-container-lowest p-4 rounded-2xl border border-outline-variant/30 shadow-sm">
         {/* Module Tabs */}
         <div className="flex items-center gap-1.5 p-1 bg-surface-container-low rounded-xl border border-outline-variant/30">
-          <button
-            onClick={() => setActiveTab('vocab')}
-            className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'vocab' ? 'bg-primary text-on-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'
-              }`}
-          >
-            <BookOpen size={15} />
-            Từ Vựng
-          </button>
           <button
             onClick={() => setActiveTab('kanji')}
             className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'kanji' ? 'bg-primary text-on-primary shadow-sm' : 'text-on-surface-variant hover:text-on-surface'
@@ -317,15 +275,14 @@ export default function ContentCmsStudio() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredItems.map((item) => {
-            const titleStr = activeTab === 'vocab' ? item.word : activeTab === 'kanji' ? item.character : item.pattern || item.title;
-            const subtitleStr = activeTab === 'vocab' ? `【${item.reading}】` : activeTab === 'kanji' ? `Âm On: ${item.onReading || '-'} | Kun: ${item.kunReading || '-'}` : item.structure;
+            const titleStr = activeTab === 'kanji' ? item.character : item.pattern || item.title;
+            const subtitleStr = activeTab === 'kanji' ? `Âm On: ${item.onReading || '-'} | Kun: ${item.kunReading || '-'}` : item.structure;
 
             return (
               <Card key={item.id} padding="md" className="flex flex-col justify-between hover:border-primary/40 transition-all shadow-xs">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <Badge variant="crimson">{item.jlptLevel || selectedLevel}</Badge>
-                    {activeTab === 'vocab' && item.wordType && <Badge variant="secondary">{item.wordType}</Badge>}
                     {activeTab === 'kanji' && <Badge variant="primary">{item.strokeCount || 5} nét</Badge>}
                   </div>
 
@@ -369,9 +326,15 @@ export default function ContentCmsStudio() {
       )}
 
       {/* Modal Form Tạo / Sửa Nội Dung */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-surface-container-lowest border border-outline-variant/40 rounded-3xl w-full max-w-lg shadow-2xl p-6 relative my-8">
+      {isModalOpen && createPortal(
+        <div
+          className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 overflow-y-auto"
+          onClick={() => !saving && setIsModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-surface-container-lowest border border-outline-variant/40 rounded-3xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative my-auto"
+          >
             <div className="flex items-center justify-between pb-4 border-b border-outline-variant/30">
               <h2 className="text-lg font-bold text-on-surface flex items-center gap-2">
                 {editingItem ? <Edit2 className="text-primary" size={20} /> : <Plus className="text-primary" size={20} />}
@@ -387,11 +350,10 @@ export default function ContentCmsStudio() {
               <div>
                 <label className="text-xs font-bold text-on-surface-variant uppercase tracking-wider block mb-1">Cấp Độ JLPT</label>
                 <select
-                  value={activeTab === 'vocab' ? vocabForm.jlptLevel : activeTab === 'kanji' ? kanjiForm.jlptLevel : grammarForm.jlptLevel}
+                  value={activeTab === 'kanji' ? kanjiForm.jlptLevel : grammarForm.jlptLevel}
                   onChange={(e: any) => {
                     const lvl = e.target.value;
-                    if (activeTab === 'vocab') setVocabForm({ ...vocabForm, jlptLevel: lvl });
-                    else if (activeTab === 'kanji') setKanjiForm({ ...kanjiForm, jlptLevel: lvl });
+                    if (activeTab === 'kanji') setKanjiForm({ ...kanjiForm, jlptLevel: lvl });
                     else setGrammarForm({ ...grammarForm, jlptLevel: lvl });
                   }}
                   className="w-full px-3 py-2 bg-surface-container-low border border-outline-variant rounded-xl text-xs font-bold text-on-surface"
@@ -401,32 +363,6 @@ export default function ContentCmsStudio() {
                   ))}
                 </select>
               </div>
-
-              {/* VOCAB FORM FIELDS */}
-              {activeTab === 'vocab' && (
-                <>
-                  <div>
-                    <label className="text-xs font-bold text-on-surface-variant block mb-1">Từ Vựng Tiếng Nhật (*)</label>
-                    <Input value={vocabForm.word} onChange={(e) => setVocabForm({ ...vocabForm, word: e.target.value })} placeholder="Ví dụ: 食べる, 学校..." required />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-on-surface-variant block mb-1">Cách Đọc Hiragana / Katakana (*)</label>
-                    <Input value={vocabForm.reading} onChange={(e) => setVocabForm({ ...vocabForm, reading: e.target.value })} placeholder="Ví dụ: たべる, がっこう..." required />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-on-surface-variant block mb-1">Ý Nghĩa Tiếng Việt (*)</label>
-                    <Input value={vocabForm.meaning} onChange={(e) => setVocabForm({ ...vocabForm, meaning: e.target.value })} placeholder="Ví dụ: Ăn, Trường học..." required />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-on-surface-variant block mb-1">Câu Ví Dụ Minh Họa</label>
-                    <Input value={vocabForm.exampleSentence || ''} onChange={(e) => setVocabForm({ ...vocabForm, exampleSentence: e.target.value })} placeholder="Ví dụ: 毎日ご飯を食べる。" />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-on-surface-variant block mb-1">Nghĩa Của Câu Ví Dụ</label>
-                    <Input value={vocabForm.exampleMeaning || ''} onChange={(e) => setVocabForm({ ...vocabForm, exampleMeaning: e.target.value })} placeholder="Ví dụ: Hàng ngày tôi đều ăn cơm." />
-                  </div>
-                </>
-              )}
 
               {/* KANJI FORM FIELDS */}
               {activeTab === 'kanji' && (
@@ -499,7 +435,8 @@ export default function ContentCmsStudio() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

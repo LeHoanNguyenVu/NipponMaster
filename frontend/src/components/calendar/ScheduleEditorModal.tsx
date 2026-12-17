@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Calendar as CalendarIcon, Loader2, Repeat, Sparkles, Video, X } from 'lucide-react';
 import { calendarApi, type CalendarEvent } from '../../api/calendarApi';
 import { courseApi, type CourseCard } from '../../api/courseApi';
@@ -40,6 +41,7 @@ export default function ScheduleEditorModal({
   onSaved,
 }: ScheduleEditorModalProps) {
   const [courses, setCourses] = useState<CourseCard[]>([]);
+  const [loadingCourses, setLoadingCourses] = useState(!defaultClassroomId && !editingEvent);
   const [classroomId, setClassroomId] = useState<number>(
     editingEvent?.classroomId ?? defaultClassroomId ?? 0
   );
@@ -89,6 +91,7 @@ export default function ScheduleEditorModal({
       return;
     }
     if (editingEvent) return;
+    setLoadingCourses(true);
     courseApi
       .listMyCourses({ filter: 'all', sort: 'recent' })
       .then((list) => {
@@ -97,7 +100,8 @@ export default function ScheduleEditorModal({
           setClassroomId((prev) => prev || list[0].id);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoadingCourses(false));
   }, [defaultClassroomId, editingEvent]);
 
   const toggleRepeatDay = (iso: number) => {
@@ -160,9 +164,9 @@ export default function ScheduleEditorModal({
     }
   };
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-[110] bg-black/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 overflow-y-auto"
       onClick={() => !saving && onClose()}
     >
       <form
@@ -195,7 +199,8 @@ export default function ScheduleEditorModal({
                 onChange={(e) => setClassroomId(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm text-on-surface"
               >
-                {courses.length === 0 && <option value={0}>Chưa có lớp học nào</option>}
+                {loadingCourses && <option value={0}>Đang tải danh sách lớp...</option>}
+                {!loadingCourses && courses.length === 0 && <option value={0}>Chưa có lớp học nào</option>}
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
                     [{c.jlptLevel}] {c.name}
@@ -400,6 +405,7 @@ export default function ScheduleEditorModal({
           </button>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body
   );
 }

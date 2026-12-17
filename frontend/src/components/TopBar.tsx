@@ -169,7 +169,7 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
   const currentLevel = (user?.jlptLevel || localStorage.getItem('nippon_user_level') || 'STARTER').toUpperCase();
   const levelDisplay = isAdmin
     ? 'Quản Trị Viên'
-    : (isTeacher && currentLevel === 'STARTER')
+    : isTeacher
       ? 'Giảng Viên'
       : currentLevel === 'STARTER'
         ? t('topbar:starter', 'Nhập Môn')
@@ -177,6 +177,12 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
   const initialLetter = (user?.username || user?.email || 'U').trim()[0].toUpperCase();
 
   const getLevelBadgeColor = (lvl: string) => {
+    if (isAdmin) {
+      return 'bg-slate-800/10 text-slate-800 dark:text-slate-200 border-slate-500/35';
+    }
+    if (isTeacher) {
+      return 'bg-primary/10 text-primary border-primary/35';
+    }
     switch (lvl.toUpperCase()) {
       case 'N5':
       case 'STARTER':
@@ -491,12 +497,12 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
 
                 {/* Account & System Management Options */}
                 <div className="space-y-1 pt-1">
-                  {/* Option: Trang cá nhân (chuyển thẳng về #/dashboard/profile) */}
+                  {/* Option: Trang cá nhân (chuyển thẳng về profile của Student hoặc Teacher) */}
                   {!isAdmin && (
                     <button
                       onClick={() => {
                         setActiveDropdown(null);
-                        window.location.hash = '#/dashboard/profile';
+                        window.location.hash = isTeacher ? '#/social/profile' : '#/dashboard/profile';
                       }}
                       className="w-full p-2.5 hover:bg-surface-container-low text-xs font-bold text-on-surface flex items-center gap-2.5 transition-colors cursor-pointer"
                       style={{ borderRadius: '2px' }}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   BellRing,
@@ -266,9 +267,9 @@ export default function CourseAnalyticsPanel({ classroomId }: CourseAnalyticsPan
       </div>
 
       {/* Remind Modal */}
-      {remindTarget && (
+      {remindTarget && createPortal(
         <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => !sendingRemind && setRemindTarget(null)}
         >
           <form
@@ -314,7 +315,8 @@ export default function CourseAnalyticsPanel({ classroomId }: CourseAnalyticsPan
               </button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
