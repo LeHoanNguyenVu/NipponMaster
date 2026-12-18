@@ -158,12 +158,24 @@ public class SubscriptionService {
 
     @Transactional
     public SubscriptionResponse createSubscription(Long userId, Long planId, String paymentProvider, String paymentId) {
+        return createSubscription(userId, planId, paymentProvider, paymentId, null);
+    }
+
+    @Transactional
+    public SubscriptionResponse createSubscription(
+            Long userId,
+            Long planId,
+            String paymentProvider,
+            String paymentId,
+            Long paidAmountVnd
+    ) {
         SubscriptionPlan plan = planRepository.findById(planId)
                 .orElseThrow(() -> new ResourceNotFoundException("Gói học", planId));
 
         assertCanPurchasePlan(userId, plan);
 
         LocalDateTime now = LocalDateTime.now();
+        long finalAmount = paidAmountVnd != null ? paidAmountVnd : (plan.getPrice() != null ? plan.getPrice() : 0L);
         Subscription subscription = Subscription.builder()
                 .userId(userId)
                 .plan(plan)
@@ -172,7 +184,7 @@ public class SubscriptionService {
                 .paymentId(paymentId != null && !paymentId.isBlank()
                         ? paymentId
                         : "WALLET-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase())
-                .amount(plan.getPrice())
+                .amount(finalAmount)
                 .currency(plan.getCurrency())
                 .startDate(now)
                 .endDate(now.plusDays(plan.getDurationDays()))

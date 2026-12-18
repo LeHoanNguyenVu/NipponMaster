@@ -46,7 +46,7 @@ public class AdminPaymentController {
     public ResponseEntity<ApiResponse<PayoutRequestDto>> approvePayout(
             Authentication auth,
             @PathVariable Long payoutId,
-            @RequestBody(required = false) ApprovePayoutRequest req
+            @Valid @RequestBody(required = false) ApprovePayoutRequest req
     ) {
         PayoutRequestDto updated = adminPaymentService.approvePayout(payoutId, currentUserId(auth), req);
         return ResponseEntity.ok(ApiResponse.ok("Đã duyệt & giải ngân phiếu rút tiền #" + payoutId, updated));

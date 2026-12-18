@@ -163,8 +163,12 @@ public class WalletService {
             throw new BusinessException("Số tiền rút phải lớn hơn 0");
         }
         WalletRow locked = walletRepository.lockWalletById(walletId);
-        if (locked.balanceVnd() < amountVnd) {
-            throw new BusinessException("Số dư khả dụng không đủ để tạo yêu cầu rút tiền");
+        // Chỉ cho phép rút doanh thu giảng dạy thực kiếm (chống lợi dụng nạp thẻ rồi rút tiền mặt)
+        long earnedRemaining = Math.max(0L, locked.totalEarnedVnd() - locked.totalWithdrawnVnd() - locked.lockedBalanceVnd());
+        long withdrawable = Math.min(locked.balanceVnd(), earnedRemaining);
+        if (withdrawable < amountVnd) {
+            throw new BusinessException("Số dư doanh thu khả dụng để rút không đủ (có thể rút tối đa "
+                    + String.format("%,d", withdrawable).replace(',', '.') + "đ từ doanh thu giảng dạy)");
         }
         long nextBalance = locked.balanceVnd() - amountVnd;
         long nextLocked = Math.addExact(locked.lockedBalanceVnd(), amountVnd);
@@ -202,7 +206,7 @@ public class WalletService {
                 locked.totalSpentVnd(), nextWithdrawn
         );
         walletRepository.insertTransaction(
-                walletId, "PAYOUT_COMPLETED", "DEBIT", amountVnd, locked.balanceVnd(),
+                walletId, "PAYOUT_COMPLETED", "SETTLE", amountVnd, locked.balanceVnd(),
                 "PAYOUT_REQUEST", payoutId, key, description
         );
     }

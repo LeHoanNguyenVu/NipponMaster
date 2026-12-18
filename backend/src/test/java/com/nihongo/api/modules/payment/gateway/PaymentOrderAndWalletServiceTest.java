@@ -79,6 +79,7 @@ class PaymentOrderAndWalletServiceTest {
         when(walletRepository.lockOrderByTxnRef(txnRef))
                 .thenReturn(Optional.of(pending))
                 .thenReturn(Optional.of(paid));
+        when(walletRepository.markOrderPaid(eq(10L), any(), any(), eq("00"), any())).thenReturn(1);
         when(walletRepository.getOrCreateUserWallet(62L)).thenReturn(userWallet);
         when(walletRepository.lockWalletById(5L)).thenReturn(userWallet);
         when(walletRepository.existsTransactionByIdempotencyKey("order:topup:" + txnRef)).thenReturn(false);
@@ -156,6 +157,7 @@ class PaymentOrderAndWalletServiceTest {
 
         WalletRow w = new WalletRow(8L, "USER", 62L, 0L, 0L, 0L, 0L, 0L, 0L);
         when(walletRepository.getOrCreateUserWallet(62L)).thenReturn(w);
+        when(walletRepository.markOrderPaid(eq(12L), any(), eq("NCB_SIM"), eq("00"), any())).thenReturn(1);
         when(walletRepository.lockWalletById(8L)).thenReturn(w);
         when(walletRepository.existsTransactionByIdempotencyKey("order:topup:" + txnRef)).thenReturn(false);
         when(walletRepository.findOrderByTxnRef(txnRef)).thenReturn(Optional.of(new PaymentOrderRow(
@@ -171,6 +173,77 @@ class PaymentOrderAndWalletServiceTest {
         assertThrows(BusinessException.class, () ->
                 orderService.confirmDevSimulatorOrder(62L, txnRef, "123456")
         );
+
+        // Profile không nằm trong allowlist (VD: "live" hoặc rỗng) -> fail-closed
+        ReflectionTestUtils.setField(config, "activeProfiles", "live");
+        assertFalse(config.isSimulatorAllowed());
+    }
+
+    @Test
+    void vnPayCallbackRejectsBlankTransactionStatusAndWrongTmnCode() {
+        String txnRef = "NM261218090000SEC01";
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        PaymentOrderRow pending = new PaymentOrderRow(
+                15L, txnRef, 62L, "WALLET_TOPUP", null, 200_000L, "VNPAY_SANDBOX",
+                "PENDING", null, null, null, null, null, now.plusMinutes(15), now
+        );
+        when(walletRepository.lockOrderByTxnRef(txnRef)).thenReturn(Optional.of(pending));
+
+        // 1. ResponseCode=00 nhưng thiếu TransactionStatus -> KHÔNG được chốt PAID
+        Map<String, String> missingTxStatus = new TreeMap<>();
+        missingTxStatus.put("vnp_Amount", "20000000");
+        missingTxStatus.put("vnp_ResponseCode", "00");
+        missingTxStatus.put("vnp_TmnCode", "TESTTMN1");
+        missingTxStatus.put("vnp_TxnRef", txnRef);
+        missingTxStatus.put("vnp_SecureHash", signTreeMap(missingTxStatus));
+
+        CallbackOutcome outcome = orderService.handleVnPayCallback(missingTxStatus);
+        assertEquals("FAILED", outcome.status());
+        verify(walletRepository, never()).markOrderPaid(anyLong(), any(), any(), any(), any());
+
+        // 2. Sai vnp_TmnCode dù ký bằng secret -> RspCode=97
+        Map<String, String> wrongTmn = new TreeMap<>();
+        wrongTmn.put("vnp_Amount", "20000000");
+        wrongTmn.put("vnp_ResponseCode", "00");
+        wrongTmn.put("vnp_TransactionStatus", "00");
+        wrongTmn.put("vnp_TmnCode", "OTHERTMN");
+        wrongTmn.put("vnp_TxnRef", txnRef);
+        wrongTmn.put("vnp_SecureHash", signTreeMap(wrongTmn));
+
+        CallbackOutcome badTmn = orderService.handleVnPayCallback(wrongTmn);
+        assertEquals("97", badTmn.ipnResponse().rspCode());
+    }
+
+    @Test
+    void lockFundsForPayoutEnforcesEarnedCapAndFinalizeRecordsSettleDirection() {
+        // Teacher nạp 500k nhưng chỉ kiếm được 100k doanh thu -> không được rút 300k
+        WalletRow mixedWallet = new WalletRow(20L, "USER", 61L, 600_000L, 0L, 500_000L, 100_000L, 0L, 0L);
+        when(walletRepository.lockWalletById(20L)).thenReturn(mixedWallet);
+        assertThrows(BusinessException.class, () ->
+                walletService.lockFundsForPayout(20L, 300_000L, 1L, "Rút quá doanh thu")
+        );
+
+        // Finalize payout phải ghi direction = "SETTLE" (không debit lần 2)
+        WalletRow lockedWallet = new WalletRow(20L, "USER", 61L, 500_000L, 100_000L, 500_000L, 100_000L, 0L, 0L);
+        when(walletRepository.lockWalletById(20L)).thenReturn(lockedWallet);
+        when(walletRepository.existsTransactionByIdempotencyKey("payout:complete:2")).thenReturn(false);
+
+        walletService.finalizeLockedPayout(20L, 100_000L, 2L, "Giải ngân #2");
+        verify(walletRepository).insertTransaction(
+                eq(20L), eq("PAYOUT_COMPLETED"), eq("SETTLE"), eq(100_000L), eq(500_000L),
+                eq("PAYOUT_REQUEST"), eq(2L), eq("payout:complete:2"), anyString()
+        );
+    }
+
+    private String signTreeMap(Map<String, String> params) {
+        StringBuilder hashData = new StringBuilder();
+        boolean first = true;
+        for (Map.Entry<String, String> e : params.entrySet()) {
+            if (!first) hashData.append('&');
+            hashData.append(e.getKey()).append('=').append(e.getValue());
+            first = false;
+        }
+        return VnPayGatewayService.hmacSha512("SUPERSECRETKEY1234567890ABCDEFGH", hashData.toString());
     }
 
     private Map<String, String> signedCallback(String txnRef, long amountVnd, String responseCode) {

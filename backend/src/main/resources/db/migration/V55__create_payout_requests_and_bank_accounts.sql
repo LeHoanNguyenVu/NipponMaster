@@ -38,3 +38,10 @@ CREATE INDEX IF NOT EXISTS idx_payout_requests_status_created
 -- Supabase RLS: khóa toàn bộ truy cập PostgREST công khai
 ALTER TABLE public.teacher_bank_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payout_requests ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        REVOKE ALL ON TABLE public.teacher_bank_accounts, public.payout_requests FROM anon, authenticated;
+    END IF;
+END $$;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, CreditCard, ExternalLink, Landmark, Loader2, ShieldCheck, X } from 'lucide-react';
 import { formatVnd, paymentApi } from '../../api/paymentApi';
@@ -31,6 +31,21 @@ export default function TopUpModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedCard, setCopiedCard] = useState(false);
+
+  const hasAnyGateway = vnpayConfigured || sandboxSimulatorEnabled;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setError(null);
+    if (suggestedAmount && suggestedAmount >= minTopupVnd) {
+      setAmount(suggestedAmount);
+    }
+    setGateway((prev) => {
+      if (prev === 'VNPAY_SANDBOX' && !vnpayConfigured && sandboxSimulatorEnabled) return 'DEV_SIMULATOR';
+      if (prev === 'DEV_SIMULATOR' && !sandboxSimulatorEnabled && vnpayConfigured) return 'VNPAY_SANDBOX';
+      return vnpayConfigured ? prev : 'DEV_SIMULATOR';
+    });
+  }, [isOpen, vnpayConfigured, sandboxSimulatorEnabled, suggestedAmount, minTopupVnd]);
 
   if (!isOpen) return null;
 
@@ -249,7 +264,7 @@ export default function TopUpModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !hasAnyGateway}
               className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer hover:opacity-95 disabled:opacity-50"
             >
               {submitting ? <Loader2 size={14} className="animate-spin" /> : <ExternalLink size={14} />}

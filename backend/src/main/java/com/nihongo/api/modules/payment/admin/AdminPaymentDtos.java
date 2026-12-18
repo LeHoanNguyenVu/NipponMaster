@@ -25,7 +25,8 @@ public final class AdminPaymentDtos {
             BigDecimal platformCommissionRate,
             long minTopupVnd,
             long maxTopupVnd,
-            long minPayoutVnd
+            long minPayoutVnd,
+            boolean sandboxSimulatorEnabled
     ) {
     }
 
@@ -68,11 +69,11 @@ public final class AdminPaymentDtos {
             @DecimalMin(value = "0.00", message = "Tỷ lệ hoa hồng từ 0% đến 50%")
             @DecimalMax(value = "50.00", message = "Tỷ lệ hoa hồng từ 0% đến 50%")
             BigDecimal platformCommissionRate,
-            @NotNull @Min(1000)
+            @NotNull @Min(1000) @Max(500_000_000L)
             Long minTopupVnd,
-            @NotNull @Min(10000)
+            @NotNull @Min(10000) @Max(500_000_000L)
             Long maxTopupVnd,
-            @NotNull @Min(1000)
+            @NotNull @Min(1000) @Max(500_000_000L)
             Long minPayoutVnd
     ) {
     }

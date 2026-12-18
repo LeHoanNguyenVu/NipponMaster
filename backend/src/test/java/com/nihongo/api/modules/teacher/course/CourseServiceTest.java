@@ -157,21 +157,10 @@ class CourseServiceTest {
     }
 
     @Test
-    void paidCourse_blocksFreeEnrollAndSplits15PercentPlatformFeeOnCheckout() {
+    void paidCourse_blocksFreeEnroll() {
         CourseRow paidCourse = makeCourseWithPrice(20L, 5L, "PUBLIC", "PUBLISHED", 2, 50, false, 500_000L);
-        CourseRow enrolledPaid = makeCourseWithPrice(20L, 5L, "PUBLIC", "PUBLISHED", 3, 50, true, 500_000L);
 
         when(courseRepository.findCourseById(20L, 99L)).thenReturn(Optional.of(paidCourse));
         assertThrows(BusinessException.class, () -> service.enrollPublic(20L, 99L, false));
-
-        when(courseRepository.findCourseById(20L, 99L))
-                .thenReturn(Optional.of(paidCourse))
-                .thenReturn(Optional.of(enrolledPaid));
-
-        CheckoutCourseResponse res = service.checkoutAndEnroll(20L, 99L, false, new CheckoutCourseRequest(null, "MOCK"));
-        assertTrue(res.course().enrolled());
-        // 500.000đ -> 15% = 75.000đ cho hệ thống, 85% = 425.000đ cho giảng viên
-        verify(courseRepository).insertCoursePayment(20L, 5L, 99L, 500_000L, 15.0, 75_000L, 425_000L, "MOCK");
-        verify(courseRepository).upsertEnrollment(20L, 99L);
     }
 }

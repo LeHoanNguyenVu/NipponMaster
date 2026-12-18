@@ -1,7 +1,6 @@
 package com.nihongo.api.modules.payment.controller;
 
 import com.nihongo.api.common.dto.ApiResponse;
-import com.nihongo.api.modules.payment.service.PaymentService;
 import com.nihongo.api.modules.payment.service.PaymentSettlementService;
 import com.nihongo.api.modules.subscription.dto.CreateCheckoutRequest;
 import io.swagger.v3.oas.annotations.Operation;
@@ -24,7 +23,6 @@ import java.util.Map;
 @Tag(name = "Payments", description = "Thanh toán và mua gói học")
 public class PaymentController {
 
-    private final PaymentService paymentService;
     private final PaymentSettlementService settlementService;
 
     @PostMapping("/checkout")
@@ -34,24 +32,10 @@ public class PaymentController {
             @Valid @RequestBody CreateCheckoutRequest request,
             HttpServletRequest httpRequest) {
 
-        String forwarded = httpRequest.getHeader("X-Forwarded-For");
-        String ip = (forwarded != null && !forwarded.isBlank())
-                ? forwarded.split(",")[0].trim()
-                : httpRequest.getRemoteAddr();
         Map<String, Object> result = settlementService.checkoutSubscription(
-                userId, request.getPlanId(), request.getPaymentMethod(), ip
+                userId, request.getPlanId(), request.getPaymentMethod(), httpRequest.getRemoteAddr()
         );
         String msg = String.valueOf(result.getOrDefault("message", "Tạo checkout thành công"));
         return ResponseEntity.ok(ApiResponse.ok(msg, result));
-    }
-
-    @PostMapping("/webhook")
-    @Operation(summary = "Webhook callback từ cổng thanh toán (public)")
-    public ResponseEntity<String> handleWebhook(
-            @RequestBody String payload,
-            @RequestHeader(value = "Stripe-Signature", required = false) String signature) {
-
-        paymentService.handleWebhook(payload, signature);
-        return ResponseEntity.ok("OK");
     }
 }

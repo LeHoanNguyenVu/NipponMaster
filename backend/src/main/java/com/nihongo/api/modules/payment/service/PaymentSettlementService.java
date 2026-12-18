@@ -25,6 +25,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -75,6 +77,12 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
                     toCardDto(course, studentId, isAdmin),
                     existingPay
             );
+        }
+
+        // Chống trừ tiền lặp nếu học viên đã từng thanh toán khóa học này trước khi rời lớp/bị xóa
+        Optional<CoursePaymentDto> priorPayment = courseRepository.findPayment(classroomId, studentId);
+        if (priorPayment.isPresent() && "PAID".equalsIgnoreCase(priorPayment.get().status())) {
+            throw new BusinessException("Bạn đã từng thanh toán khóa học này trước đó. Vui lòng liên hệ giảng viên để được khôi phục quyền tham gia.");
         }
 
         long amountVnd = Math.max(0L, course.priceVnd());
@@ -191,12 +199,34 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
         if (PaymentOrderService.ORDER_COURSE_DIRECT.equals(order.orderType())) {
             Long classroomId = order.targetId();
             if (classroomId == null) {
-                log.error("COURSE_DIRECT order {} thiếu targetId", order.txnRef());
+                log.error("COURSE_DIRECT order {} thiếu targetId -> hoàn về Ví", order.txnRef());
+                refundDirectOrderToWallet(order, "Thiếu thông tin khóa học");
                 return;
             }
             courseRepository.lockClassroom(classroomId);
-            CourseRow course = courseRepository.findCourseById(classroomId, order.userId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khóa học #" + classroomId));
+            Optional<CourseRow> courseOpt = courseRepository.findCourseById(classroomId, order.userId());
+            if (courseOpt.isEmpty()) {
+                refundDirectOrderToWallet(order, "Khóa học không còn tồn tại");
+                return;
+            }
+            CourseRow course = courseOpt.get();
+            Optional<CoursePaymentDto> existingPay = courseRepository.findPayment(classroomId, order.userId());
+            if (course.teacherId().equals(order.userId())) {
+                refundDirectOrderToWallet(order, "Bạn là giảng viên của khóa học này");
+                return;
+            }
+            if (course.enrolled() || (existingPay.isPresent() && "PAID".equalsIgnoreCase(existingPay.get().status()))) {
+                refundDirectOrderToWallet(order, "Bạn đã thanh toán khóa học [" + course.name() + "] trước đó");
+                return;
+            }
+            if (!"PUBLISHED".equalsIgnoreCase(course.status()) || "CLOSED".equalsIgnoreCase(course.enrollmentMode())) {
+                refundDirectOrderToWallet(order, "Khóa học [" + course.name() + "] đã đóng đăng ký");
+                return;
+            }
+            if (course.studentCount() >= course.maxStudents()) {
+                refundDirectOrderToWallet(order, "Khóa học [" + course.name() + "] đã đủ sĩ số tối đa");
+                return;
+            }
             executeCourseSettlement(
                     course, order.userId(), order.amountVnd(), order.gateway(), false, "order:" + order.txnRef()
             );
@@ -206,14 +236,51 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
         if (PaymentOrderService.ORDER_SUBSCRIPTION_DIRECT.equals(order.orderType())) {
             Long planId = order.targetId();
             if (planId == null) {
-                log.error("SUBSCRIPTION_DIRECT order {} thiếu targetId", order.txnRef());
+                log.error("SUBSCRIPTION_DIRECT order {} thiếu targetId -> hoàn về Ví", order.txnRef());
+                refundDirectOrderToWallet(order, "Thiếu thông tin gói JLPT");
                 return;
             }
-            SubscriptionPlan plan = planRepository.findById(planId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Gói học", planId));
+            Optional<SubscriptionPlan> planOpt = planRepository.findById(planId);
+            if (planOpt.isEmpty()) {
+                refundDirectOrderToWallet(order, "Gói học JLPT không còn tồn tại");
+                return;
+            }
+            SubscriptionPlan plan = planOpt.get();
+            try {
+                subscriptionService.assertCanPurchasePlan(order.userId(), plan);
+            } catch (BusinessException ex) {
+                // Đã sở hữu gói hoặc gói đã đóng trong lúc đang thanh toán VNPay -> hoàn 100% tiền về Ví Student, KHÔNG rollback PAID
+                refundDirectOrderToWallet(order, ex.getMessage());
+                return;
+            }
             executeSubscriptionSettlement(
                     order.userId(), plan, order.amountVnd(), order.gateway(), false, order.txnRef(), order.id()
             );
+        }
+    }
+
+    /**
+     * Hoàn tiền an toàn vào Ví cá nhân nếu đơn VNPay trực tiếp không thể chốt đích (hết chỗ, đã sở hữu, lớp đóng)
+     * để tiền đã thu từ cổng thanh toán không bao giờ bị thất thoát hoặc rollback callback.
+     */
+    private void refundDirectOrderToWallet(PaymentOrderRow order, String reason) {
+        WalletRow studentWallet = walletService.getOrCreateUserWallet(order.userId());
+        boolean credited = walletService.credit(
+                studentWallet.id(),
+                order.amountVnd(),
+                "TOP_UP",
+                "PAYMENT_ORDER",
+                order.id(),
+                "order:fallback-refund:" + order.txnRef(),
+                "Hoàn tiền đơn " + order.txnRef() + " về Ví (" + reason + ")"
+        );
+        if (credited) {
+            runAfterCommit(() -> eventBroadcaster.ifPresent(b -> b.sendToUser(order.userId(), "WALLET_UPDATED", Map.of(
+                    "type", "TOP_UP",
+                    "txnRef", order.txnRef(),
+                    "amountVnd", order.amountVnd(),
+                    "reason", reason
+            ))));
         }
     }
 
@@ -266,8 +333,9 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
         );
         courseRepository.upsertEnrollment(course.id(), studentId);
 
+        boolean teacherCredited = false;
         if (teacherNetVnd > 0L) {
-            walletService.credit(
+            teacherCredited = walletService.credit(
                     teacherWallet.id(),
                     teacherNetVnd,
                     "TEACHER_EARNING",
@@ -278,8 +346,9 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
             );
         }
 
+        boolean platformCredited = false;
         if (platformFeeVnd > 0L) {
-            walletService.credit(
+            platformCredited = walletService.credit(
                     platformWallet.id(),
                     platformFeeVnd,
                     "PLATFORM_COMMISSION",
@@ -290,27 +359,31 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
             );
         }
 
-        // Gửi thông báo SSE cho Giảng viên & đồng bộ Ví
-        notificationHelper.notifyStudent(
-                course.teacherId(),
-                studentId,
-                CourseNotificationHelper.TYPE_NEW_ENROLLMENT,
-                "COURSE",
-                course.id(),
-                "[" + course.name() + "] Học viên mới đăng ký — +" + formatVnd(teacherNetVnd) + " đã tự động cộng vào Ví của bạn!"
-        );
-        eventBroadcaster.ifPresent(b -> {
-            b.sendToUser(course.teacherId(), "WALLET_UPDATED", Map.of(
-                    "type", "TEACHER_EARNING",
-                    "amountVnd", teacherNetVnd,
-                    "classroomId", course.id()
-            ));
-            b.sendToUser(studentId, "WALLET_UPDATED", Map.of(
-                    "type", "COURSE_PURCHASE",
-                    "amountVnd", amountVnd,
-                    "classroomId", course.id()
-            ));
-        });
+        // Gửi thông báo & SSE sau khi transaction commit thành công (chỉ khi thực sự mới ghi sổ)
+        if (teacherCredited || platformCredited) {
+            runAfterCommit(() -> {
+                notificationHelper.notifyStudent(
+                        course.teacherId(),
+                        studentId,
+                        CourseNotificationHelper.TYPE_NEW_ENROLLMENT,
+                        "COURSE",
+                        course.id(),
+                        "[" + course.name() + "] Học viên mới đăng ký — +" + formatVnd(teacherNetVnd) + " đã tự động cộng vào Ví của bạn!"
+                );
+                eventBroadcaster.ifPresent(b -> {
+                    b.sendToUser(course.teacherId(), "WALLET_UPDATED", Map.of(
+                            "type", "TEACHER_EARNING",
+                            "amountVnd", teacherNetVnd,
+                            "classroomId", course.id()
+                    ));
+                    b.sendToUser(studentId, "WALLET_UPDATED", Map.of(
+                            "type", "COURSE_PURCHASE",
+                            "amountVnd", amountVnd,
+                            "classroomId", course.id()
+                    ));
+                });
+            });
+        }
 
         return courseRepository.findPayment(course.id(), studentId).orElse(null);
     }
@@ -345,7 +418,7 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
         }
 
         SubscriptionResponse sub = subscriptionService.createSubscription(
-                userId, plan.getId(), paymentMethod, paymentRef
+                userId, plan.getId(), paymentMethod, paymentRef, amountVnd
         );
 
         // 100% doanh thu gói JLPT hệ thống chảy vào Ví Hệ thống (Admin), KHÔNG chia % cho Teacher
@@ -361,11 +434,11 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
             );
         }
 
-        eventBroadcaster.ifPresent(b -> b.sendToUser(userId, "WALLET_UPDATED", Map.of(
+        runAfterCommit(() -> eventBroadcaster.ifPresent(b -> b.sendToUser(userId, "WALLET_UPDATED", Map.of(
                 "type", "SUBSCRIPTION_PURCHASE",
                 "amountVnd", amountVnd,
                 "planId", plan.getId()
-        )));
+        ))));
 
         return sub;
     }
@@ -374,10 +447,24 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
         if (amountVnd <= 0L || commissionRatePercent == null || commissionRatePercent.compareTo(BigDecimal.ZERO) <= 0) {
             return 0L;
         }
+        BigDecimal clamped = commissionRatePercent.min(BigDecimal.valueOf(100));
         return BigDecimal.valueOf(amountVnd)
-                .multiply(commissionRatePercent)
+                .multiply(clamped)
                 .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP)
                 .longValue();
+    }
+
+    private static void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private static void validateCoursePurchasable(CourseRow course, Long studentId, String joinCode) {
@@ -427,6 +514,11 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
         boolean isOwner = r.teacherId().equals(viewerId);
         boolean canManage = isOwner || isAdmin;
         boolean canSeeSecret = canManage || r.enrolled();
+        String safeCourseCode = r.courseCode();
+        if (!canSeeSecret && safeCourseCode != null && r.joinCode() != null
+                && safeCourseCode.trim().equalsIgnoreCase(r.joinCode().trim())) {
+            safeCourseCode = null;
+        }
         int progressPercent = r.totalItems() > 0
                 ? (int) Math.round((r.completedItems() * 100.0) / r.totalItems())
                 : 0;
@@ -434,7 +526,7 @@ public class PaymentSettlementService implements DirectOrderSettlementHandler {
                 r.id(),
                 r.name(),
                 r.description(),
-                r.courseCode(),
+                safeCourseCode,
                 r.semester(),
                 r.jlptLevel(),
                 r.coverTheme(),

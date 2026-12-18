@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownLeft,
@@ -44,6 +44,8 @@ export default function PaymentManagementConsole() {
   const [processingDecision, setProcessingDecision] = useState(false);
 
   // Settings form
+  const settingsInitializedRef = useRef(false);
+  const ledgerReqSeqRef = useRef(0);
   const [commissionRate, setCommissionRate] = useState(15);
   const [minTopup, setMinTopup] = useState(10_000);
   const [maxTopup, setMaxTopup] = useState(50_000_000);
@@ -56,31 +58,71 @@ export default function PaymentManagementConsole() {
   const [creditReason, setCreditReason] = useState('Nạp thử nghiệm kiểm thử Sandbox');
   const [crediting, setCrediting] = useState(false);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [ov, po, lg] = await Promise.all([
-        paymentApi.getAdminOverview(),
-        paymentApi.getAdminPayouts(payoutStatusFilter),
-        paymentApi.getAdminTransactions({ txType: ledgerType, q: ledgerSearch.trim() || undefined, limit: 150 }),
-      ]);
-      setOverview(ov);
-      setPayouts(po);
-      setLedger(lg);
+  const loadOverview = useCallback(async (syncSettings = false) => {
+    const ov = await paymentApi.getAdminOverview();
+    setOverview(ov);
+    if (!settingsInitializedRef.current || syncSettings) {
+      settingsInitializedRef.current = true;
       setCommissionRate(Number(ov.platformCommissionRate ?? 15));
       setMinTopup(ov.minTopupVnd);
       setMaxTopup(ov.maxTopupVnd);
       setMinPayout(ov.minPayoutVnd);
+    }
+  }, []);
+
+  const loadPayouts = useCallback(async () => {
+    const po = await paymentApi.getAdminPayouts(payoutStatusFilter);
+    setPayouts(po);
+  }, [payoutStatusFilter]);
+
+  const loadLedger = useCallback(async (typeVal: string, searchVal: string) => {
+    const seq = ++ledgerReqSeqRef.current;
+    const lg = await paymentApi.getAdminTransactions({
+      txType: typeVal,
+      q: searchVal.trim() || undefined,
+      limit: 150,
+    });
+    if (seq === ledgerReqSeqRef.current) {
+      setLedger(lg);
+    }
+  }, []);
+
+  const loadAll = useCallback(async (syncSettings = false) => {
+    setLoading(true);
+    try {
+      await Promise.all([
+        loadOverview(syncSettings),
+        loadPayouts(),
+        loadLedger(ledgerType, ledgerSearch),
+      ]);
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Không thể tải dữ liệu Tài chính Hệ thống.' });
     } finally {
       setLoading(false);
     }
-  }, [payoutStatusFilter, ledgerType, ledgerSearch]);
+  }, [loadOverview, loadPayouts, loadLedger, ledgerType, ledgerSearch]);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    setLoading(true);
+    loadOverview(false)
+      .catch((err: any) => setFeedback({ type: 'error', text: err?.message || 'Không thể tải dữ liệu Tài chính Hệ thống.' }))
+      .finally(() => setLoading(false));
+  }, [loadOverview]);
+
+  useEffect(() => {
+    loadPayouts().catch((err: any) =>
+      setFeedback({ type: 'error', text: err?.message || 'Không thể tải danh sách rút tiền.' })
+    );
+  }, [loadPayouts]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      loadLedger(ledgerType, ledgerSearch).catch((err: any) =>
+        setFeedback({ type: 'error', text: err?.message || 'Không thể tải sổ cái giao dịch.' })
+      );
+    }, ledgerSearch ? 300 : 0);
+    return () => window.clearTimeout(timer);
+  }, [ledgerType, ledgerSearch, loadLedger]);
 
   const handleDecisionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,7 +164,7 @@ export default function PaymentManagementConsole() {
         minPayoutVnd: Number(minPayout),
       });
       setFeedback({ type: 'success', text: `Đã cập nhật tỷ lệ ăn chia: Hệ thống ${commissionRate}% / Giảng viên ${100 - commissionRate}%!` });
-      await loadAll();
+      await loadAll(true);
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Không thể lưu cấu hình.' });
     } finally {
@@ -169,7 +211,7 @@ export default function PaymentManagementConsole() {
 
         <button
           type="button"
-          onClick={loadAll}
+          onClick={() => loadAll(false)}
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-outline-variant bg-surface-container-lowest text-xs font-bold text-on-surface cursor-pointer self-start md:self-auto"
         >
           <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Cập nhật số liệu
@@ -411,18 +453,26 @@ export default function PaymentManagementConsole() {
                 <option value="ALL">Tất cả loại GD</option>
                 <option value="TOP_UP">Nạp tiền VNPay (TOP_UP)</option>
                 <option value="SUBSCRIPTION_REVENUE">Doanh thu 100% Gói JLPT</option>
-                <option value="PLATFORM_COMMISSION">Hoa hồng 15% Khóa học</option>
+                <option value="PLATFORM_COMMISSION">Hoa hồng {overview?.platformCommissionRate ?? 15}% Khóa học</option>
                 <option value="TEACHER_EARNING">Chia tự động cho Teacher</option>
                 <option value="COURSE_PURCHASE">Student mua Khóa học</option>
                 <option value="SUBSCRIPTION_PURCHASE">Student mua Gói JLPT</option>
+                <option value="PAYOUT_LOCK">Tạm giữ yêu cầu rút tiền</option>
                 <option value="PAYOUT_COMPLETED">Đã giải ngân Payout</option>
+                <option value="PAYOUT_REFUND">Hoàn tiền rút bị từ chối</option>
                 <option value="ADMIN_ADJUSTMENT">Admin điều chỉnh Sandbox</option>
               </select>
             </div>
 
             <button
               type="button"
-              onClick={() => paymentApi.downloadAdminTransactionsCsv(ledgerType, ledgerSearch.trim())}
+              onClick={async () => {
+                try {
+                  await paymentApi.downloadAdminTransactionsCsv(ledgerType, ledgerSearch.trim());
+                } catch (err: any) {
+                  setFeedback({ type: 'error', text: err?.message || 'Không thể xuất file CSV sổ cái.' });
+                }
+              }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer self-start md:self-auto"
             >
               <Download size={14} /> Xuất Sổ cái (.CSV)
@@ -447,6 +497,7 @@ export default function PaymentManagementConsole() {
                 <tbody className="divide-y divide-outline-variant/30">
                   {ledger.map((tx) => {
                     const isCredit = tx.direction === 'CREDIT';
+                    const isSettle = tx.direction === 'SETTLE';
                     return (
                       <tr key={tx.id} className="hover:bg-surface-container-low/40">
                         <td className="px-4 py-2.5">
@@ -463,12 +514,12 @@ export default function PaymentManagementConsole() {
                         <td className="px-4 py-2.5 text-on-surface-variant max-w-xs truncate">{tx.description}</td>
                         <td
                           className={`px-4 py-2.5 text-right font-mono font-black ${
-                            isCredit ? 'text-emerald-700' : 'text-rose-600'
+                            isCredit ? 'text-emerald-700' : isSettle ? 'text-sky-700' : 'text-rose-600'
                           }`}
                         >
                           <span className="inline-flex items-center gap-0.5">
                             {isCredit ? <ArrowDownLeft size={12} /> : <ArrowUpRight size={12} />}
-                            {isCredit ? '+' : '-'}
+                            {isCredit ? '+' : isSettle ? 'Giải ngân ' : '-'}
                             {formatVnd(tx.amountVnd)}
                           </span>
                         </td>
@@ -567,6 +618,7 @@ export default function PaymentManagementConsole() {
             </button>
           </form>
 
+          {overview?.sandboxSimulatorEnabled !== false && (
           <form
             onSubmit={handleSandboxCredit}
             className="rounded-2xl bg-surface-container-lowest border border-outline-variant/60 p-6 space-y-4"
@@ -624,6 +676,7 @@ export default function PaymentManagementConsole() {
               {crediting ? 'Đang xử lý...' : `Cộng ${formatVnd(creditAmount)} vào Ví`}
             </button>
           </form>
+          )}
         </div>
       )}
 

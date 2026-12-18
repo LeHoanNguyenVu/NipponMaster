@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS public.wallet_transactions (
                         'PAYOUT_REFUND',
                         'ADMIN_ADJUSTMENT'
                     )),
-    direction       VARCHAR(10) NOT NULL CHECK (direction IN ('CREDIT', 'DEBIT')),
+    direction       VARCHAR(10) NOT NULL CHECK (direction IN ('CREDIT', 'DEBIT', 'SETTLE')),
     amount_vnd      BIGINT NOT NULL CHECK (amount_vnd > 0),
     balance_after_vnd BIGINT NOT NULL CHECK (balance_after_vnd >= 0),
     reference_type  VARCHAR(30),
@@ -102,3 +102,10 @@ ALTER TABLE public.wallets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payment_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wallet_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payment_settings ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        REVOKE ALL ON TABLE public.wallets, public.payment_orders, public.wallet_transactions, public.payment_settings FROM anon, authenticated;
+    END IF;
+END $$;

@@ -53,6 +53,10 @@ public class WalletRepository {
     // --- Wallets ---
 
     public WalletRow getOrCreateUserWallet(Long userId) {
+        Optional<WalletRow> existing = findWalletByUserId(userId);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
         jdbc.update("""
                 INSERT INTO public.wallets (owner_type, user_id)
                 VALUES ('USER', ?)
@@ -157,6 +161,10 @@ public class WalletRepository {
             String idempotencyKey,
             String description
     ) {
+        String safeDesc = description == null ? "" : description.trim();
+        if (safeDesc.length() > 300) {
+            safeDesc = safeDesc.substring(0, 297) + "...";
+        }
         return jdbc.queryForObject("""
                 INSERT INTO public.wallet_transactions
                     (wallet_id, tx_type, direction, amount_vnd, balance_after_vnd,
@@ -166,7 +174,7 @@ public class WalletRepository {
                 """,
                 Long.class,
                 walletId, txType, direction, amountVnd, balanceAfterVnd,
-                referenceType, referenceId, idempotencyKey, description
+                referenceType, referenceId, idempotencyKey, safeDesc
         );
     }
 
@@ -260,14 +268,41 @@ public class WalletRepository {
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
     }
 
-    public void markOrderPaid(
+    public Optional<PaymentOrderRow> findActivePendingOrder(
+            Long userId,
+            String orderType,
+            Long targetId,
+            long amountVnd,
+            String gateway
+    ) {
+        if (targetId == null) {
+            return Optional.empty();
+        }
+        List<PaymentOrderRow> rows = jdbc.query("""
+                SELECT id, txn_ref, user_id, order_type, target_id, amount_vnd, gateway, status,
+                       metadata_json, gateway_transaction_no, bank_code, response_code, paid_at, expires_at, created_at
+                FROM public.payment_orders
+                WHERE user_id = ?
+                  AND order_type = ?
+                  AND target_id = ?
+                  AND amount_vnd = ?
+                  AND gateway = ?
+                  AND status = 'PENDING'
+                  AND expires_at > NOW()
+                ORDER BY created_at DESC
+                LIMIT 1
+                """, (rs, i) -> mapOrder(rs), userId, orderType, targetId, amountVnd, gateway);
+        return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
+
+    public int markOrderPaid(
             Long orderId,
             String gatewayTransactionNo,
             String bankCode,
             String responseCode,
             String rawCallbackJson
     ) {
-        jdbc.update("""
+        return jdbc.update("""
                 UPDATE public.payment_orders
                 SET status = 'PAID',
                     gateway_transaction_no = ?,
@@ -275,8 +310,18 @@ public class WalletRepository {
                     response_code = ?,
                     raw_callback_json = ?,
                     paid_at = NOW()
-                WHERE id = ?
+                WHERE id = ? AND status = 'PENDING'
                 """, gatewayTransactionNo, bankCode, responseCode, rawCallbackJson, orderId);
+    }
+
+    public int markOrderExpired(Long orderId, String bankCode) {
+        return jdbc.update("""
+                UPDATE public.payment_orders
+                SET status = 'EXPIRED',
+                    bank_code = COALESCE(bank_code, ?),
+                    response_code = 'EXPIRED'
+                WHERE id = ? AND status = 'PENDING'
+                """, bankCode, orderId);
     }
 
     public void markOrderFailed(

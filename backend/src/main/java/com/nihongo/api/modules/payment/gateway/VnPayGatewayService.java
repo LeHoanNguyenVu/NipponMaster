@@ -14,6 +14,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /**
  * Triển khai chuẩn VNPay Sandbox v2.1.0 (HMAC-SHA512).
@@ -25,6 +26,10 @@ public class VnPayGatewayService {
 
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter VNP_TIME_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
+    private static final Pattern VNP_KEY_PATTERN = Pattern.compile("^vnp_[A-Za-z0-9]+$");
+    private static final Pattern IPV4_PATTERN = Pattern.compile(
+            "^((25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)$"
+    );
 
     private final VnPayConfig config;
 
@@ -67,13 +72,13 @@ public class VnPayGatewayService {
             if (val == null || val.isBlank()) {
                 continue;
             }
-            String encodedKey = URLEncoder.encode(key, StandardCharsets.US_ASCII);
-            String encodedVal = URLEncoder.encode(val, StandardCharsets.US_ASCII);
+            String encodedKey = URLEncoder.encode(key, StandardCharsets.UTF_8);
+            String encodedVal = URLEncoder.encode(val, StandardCharsets.UTF_8);
             if (!first) {
                 hashData.append('&');
                 query.append('&');
             }
-            hashData.append(key).append('=').append(encodedVal);
+            hashData.append(encodedKey).append('=').append(encodedVal);
             query.append(encodedKey).append('=').append(encodedVal);
             first = false;
         }
@@ -101,6 +106,10 @@ public class VnPayGatewayService {
             if (k == null || !k.startsWith("vnp_")) {
                 continue;
             }
+            // Chống HMAC Parameter Smuggling: từ chối mọi key vnp_* chứa ký tự đặc biệt (=, &, %, ...)
+            if (!VNP_KEY_PATTERN.matcher(k).matches()) {
+                return false;
+            }
             if ("vnp_SecureHash".equals(k) || "vnp_SecureHashType".equals(k)) {
                 continue;
             }
@@ -118,9 +127,9 @@ public class VnPayGatewayService {
             if (!first) {
                 hashData.append('&');
             }
-            hashData.append(entry.getKey())
+            hashData.append(URLEncoder.encode(entry.getKey(), StandardCharsets.UTF_8))
                     .append('=')
-                    .append(URLEncoder.encode(entry.getValue(), StandardCharsets.US_ASCII));
+                    .append(URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8));
             first = false;
         }
 
@@ -162,10 +171,10 @@ public class VnPayGatewayService {
     }
 
     private static String normalizeClientIp(String ip) {
-        if (ip == null || ip.isBlank() || ip.contains(":")) {
+        if (ip == null || ip.isBlank()) {
             return "127.0.0.1";
         }
         String first = ip.split(",")[0].trim();
-        return first.isBlank() ? "127.0.0.1" : first;
+        return IPV4_PATTERN.matcher(first).matches() ? first : "127.0.0.1";
     }
 }

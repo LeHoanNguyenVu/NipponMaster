@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatVnd, notifyWalletChanged, paymentApi, type PaymentOrder } from '../../api/paymentApi';
+import { useAuthStore } from '../../store/useAuthStore';
 import type { ScreenType } from '../../App';
 
 interface PaymentResultScreenProps {
@@ -30,7 +31,8 @@ function parsePaymentHashParams(): { txnRef: string; statusHint: string; mode: s
 }
 
 export default function PaymentResultScreen({ onNavigate }: PaymentResultScreenProps) {
-  const [{ txnRef, statusHint, mode }] = useState(parsePaymentHashParams);
+  const [hashParams, setHashParams] = useState(parsePaymentHashParams);
+  const { txnRef, statusHint } = hashParams;
   const [order, setOrder] = useState<PaymentOrder | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +40,12 @@ export default function PaymentResultScreen({ onNavigate }: PaymentResultScreenP
   // Dev Simulator OTP state
   const [otp, setOtp] = useState('123456');
   const [confirming, setConfirming] = useState(false);
+
+  useEffect(() => {
+    const onHashChange = () => setHashParams(parsePaymentHashParams());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const loadOrder = useCallback(async () => {
     if (!txnRef) {
@@ -52,6 +60,9 @@ export default function PaymentResultScreen({ onNavigate }: PaymentResultScreenP
       setOrder(data);
       if (data.status === 'PAID') {
         notifyWalletChanged();
+        if (data.orderType === 'SUBSCRIPTION_DIRECT') {
+          useAuthStore.getState().fetchMe().catch(() => {});
+        }
       }
     } catch (err: any) {
       setError(err?.message || 'Không thể tra cứu trạng thái giao dịch.');
@@ -72,6 +83,9 @@ export default function PaymentResultScreen({ onNavigate }: PaymentResultScreenP
     try {
       const updated = await paymentApi.confirmSandboxOrder(txnRef, otp);
       setOrder(updated);
+      if (updated.status === 'PAID' && updated.orderType === 'SUBSCRIPTION_DIRECT') {
+        useAuthStore.getState().fetchMe().catch(() => {});
+      }
     } catch (err: any) {
       setError(err?.message || 'Xác nhận OTP thất bại.');
     } finally {
@@ -89,7 +103,7 @@ export default function PaymentResultScreen({ onNavigate }: PaymentResultScreenP
   }
 
   // Màn hình nhập OTP cho Dev Sandbox Simulator (chỉ khi đơn đang PENDING & gateway = DEV_SIMULATOR)
-  if (order && order.status === 'PENDING' && (order.gateway === 'DEV_SIMULATOR' || mode === 'simulator')) {
+  if (order && order.status === 'PENDING' && order.gateway === 'DEV_SIMULATOR') {
     return (
       <div className="max-w-md mx-auto px-4 py-12 font-sans">
         <form

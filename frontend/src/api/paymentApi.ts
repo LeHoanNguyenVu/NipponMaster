@@ -7,7 +7,7 @@ export interface WalletTransaction {
   id: number;
   walletId: number;
   txType: string;
-  direction: 'CREDIT' | 'DEBIT';
+  direction: 'CREDIT' | 'DEBIT' | 'SETTLE';
   amountVnd: number;
   balanceAfterVnd: number;
   referenceType?: string | null;
@@ -105,6 +105,7 @@ export interface AdminPaymentOverview {
   minTopupVnd: number;
   maxTopupVnd: number;
   minPayoutVnd: number;
+  sandboxSimulatorEnabled?: boolean;
 }
 
 export interface AdminLedgerItem {
@@ -116,7 +117,7 @@ export interface AdminLedgerItem {
   userEmail: string;
   userRole: string;
   txType: string;
-  direction: 'CREDIT' | 'DEBIT';
+  direction: 'CREDIT' | 'DEBIT' | 'SETTLE';
   amountVnd: number;
   balanceAfterVnd: number;
   referenceType?: string | null;

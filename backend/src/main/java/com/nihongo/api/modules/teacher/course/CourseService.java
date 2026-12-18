@@ -2,6 +2,7 @@ package com.nihongo.api.modules.teacher.course;
 
 import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
+import com.nihongo.api.modules.payment.wallet.WalletService;
 import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.teacher.common.CourseNotificationHelper;
 import com.nihongo.api.modules.teacher.common.CourseSecurityLimits;
@@ -10,6 +11,7 @@ import com.nihongo.api.modules.teacher.course.CourseRepository.CourseRow;
 import com.nihongo.api.modules.teacher.course.CourseRepository.ItemRow;
 import com.nihongo.api.modules.teacher.course.CourseRepository.SectionRow;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -36,6 +38,9 @@ public class CourseService {
     private final CourseMaterialService materialService;
     private final CourseNotificationHelper notificationHelper;
     private final SocialRateLimiter rateLimiter;
+
+    @Autowired(required = false)
+    private WalletService walletService;
 
     @Value("${supabase.url:https://bxqwarbeocbsfjieqbsq.supabase.co}")
     private String supabaseUrl = "https://bxqwarbeocbsfjieqbsq.supabase.co";
@@ -86,74 +91,6 @@ public class CourseService {
         return toCardDto(updated, studentId, isAdmin);
     }
 
-    @Transactional
-    public CheckoutCourseResponse checkoutAndEnroll(
-            Long classroomId,
-            Long studentId,
-            boolean isAdmin,
-            CheckoutCourseRequest req
-    ) {
-        courseRepository.lockClassroom(classroomId);
-        CourseRow course = courseRepository.findCourseById(classroomId, studentId)
-                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy khóa học"));
-
-        if (course.teacherId().equals(studentId)) {
-            throw new BusinessException("Bạn đang là giảng viên phụ trách khóa học này");
-        }
-        if (!"PUBLISHED".equalsIgnoreCase(course.status()) || "CLOSED".equalsIgnoreCase(course.enrollmentMode())) {
-            throw new BusinessException("Khóa học hiện đã đóng đăng ký");
-        }
-        if ("CODE_ONLY".equalsIgnoreCase(course.enrollmentMode())) {
-            String supplied = req != null ? req.joinCode() : null;
-            if (supplied == null || !supplied.trim().equalsIgnoreCase(course.joinCode())) {
-                throw new BusinessException("Mã tham gia lớp học không chính xác");
-            }
-        }
-        if (course.enrolled()) {
-            CoursePaymentDto existingPay = courseRepository.findPayment(classroomId, studentId).orElse(null);
-            return new CheckoutCourseResponse("ALREADY_ENROLLED", "Bạn đã đăng ký khóa học này trước đó.", toCardDto(course, studentId, isAdmin), existingPay);
-        }
-        if (course.studentCount() >= course.maxStudents()) {
-            throw new BusinessException("Khóa học đã đạt sĩ số tối đa (" + course.maxStudents() + " học viên)");
-        }
-
-        // Tính học phí & chiết khấu 15% cho hệ thống / 85% cho Giảng viên hoàn toàn ở server-side
-        long amountVnd = Math.max(0L, course.priceVnd());
-        long platformFeeVnd = Math.round(amountVnd * CourseSecurityLimits.PLATFORM_FEE_RATE);
-        long teacherNetVnd = amountVnd - platformFeeVnd;
-        String method = (req != null && req.paymentMethod() != null && !req.paymentMethod().isBlank())
-                ? trimNullable(req.paymentMethod().toUpperCase(Locale.ROOT), 30)
-                : "MOCK";
-
-        CoursePaymentDto paymentDto = null;
-        if (amountVnd > 0) {
-            courseRepository.insertCoursePayment(
-                    classroomId, course.teacherId(), studentId,
-                    amountVnd, 15.0, platformFeeVnd, teacherNetVnd, method
-            );
-            paymentDto = courseRepository.findPayment(classroomId, studentId).orElse(null);
-        }
-
-        courseRepository.upsertEnrollment(classroomId, studentId);
-        CourseRow updated = courseRepository.findCourseById(classroomId, studentId).orElse(course);
-
-        if (amountVnd > 0) {
-            notificationHelper.notifyStudent(
-                    course.teacherId(),
-                    studentId,
-                    CourseNotificationHelper.TYPE_NEW_ENROLLMENT,
-                    "COURSE",
-                    classroomId,
-                    "[" + course.name() + "] Học viên mới đăng ký có phí (+ thực nhận " + String.format("%,d", teacherNetVnd) + "đ sau 15% phí hệ thống)"
-            );
-        }
-
-        String msg = amountVnd > 0
-                ? "Thanh toán học phí thành công! Bạn đã được mở quyền truy cập khóa học."
-                : "Đăng ký khóa học thành công!";
-        return new CheckoutCourseResponse("MOCK", msg, toCardDto(updated, studentId, isAdmin), paymentDto);
-    }
-
     @Transactional(readOnly = true)
     public TeacherRevenueSummaryDto getTeacherRevenue(Long teacherId) {
         List<CourseRevenueBreakdownDto> breakdown = courseRepository.findTeacherCourseRevenueBreakdown(teacherId);
@@ -168,7 +105,8 @@ public class CourseService {
             net += c.teacherNetVnd();
             totalPaid += c.paidStudents();
         }
-        return new TeacherRevenueSummaryDto(gross, fee, net, 15.0, totalPaid, breakdown, recent);
+        double liveRate = walletService != null ? walletService.getCommissionRate().doubleValue() : 15.0;
+        return new TeacherRevenueSummaryDto(gross, fee, net, liveRate, totalPaid, breakdown, recent);
     }
 
     @Transactional

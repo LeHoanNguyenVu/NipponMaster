@@ -73,6 +73,31 @@ class VnPayGatewayServiceTest {
         assertEquals("Nap tien vi NipponMaster Dang Tuan", clean);
     }
 
+    @Test
+    void verifyCallbackRejectsHmacParameterSmugglingKey() {
+        // Kẻ tấn công nhét '=' và '&' vào tên param để nuốt vnp_TransactionStatus=02 trong khi giữ nguyên hashData
+        Map<String, String> original = new LinkedHashMap<>();
+        original.put("vnp_Amount", "50000000");
+        original.put("vnp_ResponseCode", "00");
+        original.put("vnp_TmnCode", "TESTTMN1");
+        original.put("vnp_TransactionNo", "14567890");
+        original.put("vnp_TransactionStatus", "02");
+        original.put("vnp_TxnRef", "NM261218090000SMUG01");
+        String hashData = "vnp_Amount=50000000&vnp_ResponseCode=00&vnp_TmnCode=TESTTMN1"
+                + "&vnp_TransactionNo=14567890&vnp_TransactionStatus=02&vnp_TxnRef=NM261218090000SMUG01";
+        String validSig = VnPayGatewayService.hmacSha512("SUPERSECRETKEY1234567890ABCDEFGH", hashData);
+
+        Map<String, String> smuggled = new LinkedHashMap<>();
+        smuggled.put("vnp_Amount", "50000000");
+        smuggled.put("vnp_ResponseCode", "00");
+        smuggled.put("vnp_TmnCode", "TESTTMN1");
+        smuggled.put("vnp_TransactionNo=14567890&vnp_TransactionStatus", "02");
+        smuggled.put("vnp_TxnRef", "NM261218090000SMUG01");
+        smuggled.put("vnp_SecureHash", validSig);
+
+        assertFalse(gatewayService.verifyCallbackSignature(smuggled));
+    }
+
     private static Map<String, String> parseQuery(String url) {
         String query = URI.create(url).getRawQuery();
         Map<String, String> map = new LinkedHashMap<>();

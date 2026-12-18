@@ -74,12 +74,11 @@ public class CourseController {
             HttpServletRequest httpRequest
     ) {
         Long userId = (Long) auth.getPrincipal();
-        String forwarded = httpRequest.getHeader("X-Forwarded-For");
-        String ip = (forwarded != null && !forwarded.isBlank())
-                ? forwarded.split(",")[0].trim()
-                : httpRequest.getRemoteAddr();
-        CheckoutCourseResponse result = settlementService.checkoutCourse(classroomId, userId, isAdmin(auth), req, ip);
-        return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(result.message(), result));
+        CheckoutCourseResponse result = settlementService.checkoutCourse(
+                classroomId, userId, isAdmin(auth), req, httpRequest.getRemoteAddr()
+        );
+        HttpStatus status = "ALREADY_ENROLLED".equals(result.mode()) ? HttpStatus.OK : HttpStatus.CREATED;
+        return ResponseEntity.status(status).body(ApiResponse.ok(result.message(), result));
     }
 
     @GetMapping("/teacher/revenue")

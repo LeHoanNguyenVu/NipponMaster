@@ -4,6 +4,7 @@ import com.nihongo.api.common.exception.BusinessException;
 import com.nihongo.api.common.exception.ResourceNotFoundException;
 import com.nihongo.api.modules.payment.admin.AdminPaymentDtos.*;
 import com.nihongo.api.modules.payment.admin.AdminPaymentRepository.OverviewMetricsRow;
+import com.nihongo.api.modules.payment.gateway.VnPayConfig;
 import com.nihongo.api.modules.payment.payout.PayoutDtos.PayoutRequestDto;
 import com.nihongo.api.modules.payment.payout.PayoutRepository;
 import com.nihongo.api.modules.payment.wallet.WalletRepository;
@@ -14,6 +15,8 @@ import com.nihongo.api.modules.social.notification.SocialNotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -30,6 +33,7 @@ public class AdminPaymentService {
     private final PayoutRepository payoutRepository;
     private final WalletRepository walletRepository;
     private final WalletService walletService;
+    private final VnPayConfig vnPayConfig;
     private final Optional<SocialNotificationService> notificationService;
     private final Optional<SocialEventBroadcaster> eventBroadcaster;
 
@@ -52,7 +56,8 @@ public class AdminPaymentService {
                 walletService.getCommissionRate(),
                 walletService.getMinTopupVnd(),
                 walletService.getMaxTopupVnd(),
-                walletService.getMinPayoutVnd()
+                walletService.getMinPayoutVnd(),
+                vnPayConfig.isSimulatorAllowed()
         );
     }
 
@@ -65,6 +70,9 @@ public class AdminPaymentService {
     public PayoutRequestDto approvePayout(Long payoutId, Long adminId, ApprovePayoutRequest req) {
         PayoutRequestDto payout = payoutRepository.lockPayoutById(payoutId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu rút tiền #" + payoutId));
+        if (payout.teacherId().equals(adminId)) {
+            throw new BusinessException("Quản trị viên không thể tự duyệt phiếu rút tiền của chính mình");
+        }
         if (!"PENDING".equals(payout.status())) {
             throw new BusinessException("Phiếu rút tiền #" + payoutId + " đã được xử lý trước đó (" + payout.status() + ")");
         }
@@ -83,7 +91,10 @@ public class AdminPaymentService {
                 payoutId,
                 "Giải ngân rút tiền #" + payoutId + " (Ref: " + transferRef + ")"
         );
-        payoutRepository.updatePayoutDecision(payoutId, "APPROVED", transferRef, adminNote, adminId);
+        int updated = payoutRepository.updatePayoutDecision(payoutId, "APPROVED", transferRef, adminNote, adminId);
+        if (updated == 0) {
+            throw new BusinessException("Phiếu rút tiền #" + payoutId + " đã được xử lý bởi phiên khác");
+        }
 
         notifyTeacherPayout(
                 payout.teacherId(), adminId, payoutId, "PAYOUT_APPROVED",
@@ -100,6 +111,9 @@ public class AdminPaymentService {
         }
         PayoutRequestDto payout = payoutRepository.lockPayoutById(payoutId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy phiếu rút tiền #" + payoutId));
+        if (payout.teacherId().equals(adminId)) {
+            throw new BusinessException("Quản trị viên không thể tự xử lý phiếu rút tiền của chính mình");
+        }
         if (!"PENDING".equals(payout.status())) {
             throw new BusinessException("Phiếu rút tiền #" + payoutId + " đã được xử lý trước đó (" + payout.status() + ")");
         }
@@ -112,7 +126,10 @@ public class AdminPaymentService {
                 payoutId,
                 "Hoàn tiền phiếu rút #" + payoutId + " bị từ chối: " + reason
         );
-        payoutRepository.updatePayoutDecision(payoutId, "REJECTED", null, reason, adminId);
+        int updated = payoutRepository.updatePayoutDecision(payoutId, "REJECTED", null, reason, adminId);
+        if (updated == 0) {
+            throw new BusinessException("Phiếu rút tiền #" + payoutId + " đã được xử lý bởi phiên khác");
+        }
 
         notifyTeacherPayout(
                 payout.teacherId(), adminId, payoutId, "PAYOUT_REJECTED",
@@ -168,6 +185,9 @@ public class AdminPaymentService {
 
     @Transactional
     public Map<String, Object> sandboxCredit(Long adminId, AdminSandboxCreditRequest req) {
+        if (!vnPayConfig.isSimulatorAllowed()) {
+            throw new BusinessException("Chức năng cấp tiền Sandbox đã bị tắt trên môi trường production");
+        }
         String target = req.targetEmail().trim();
         WalletRow wallet;
         Long notifyUserId = null;
@@ -193,14 +213,19 @@ public class AdminPaymentService {
 
         if (notifyUserId != null) {
             final Long recipient = notifyUserId;
-            eventBroadcaster.ifPresent(b -> b.sendToUser(recipient, "WALLET_UPDATED", Map.of(
-                    "type", "ADMIN_ADJUSTMENT",
-                    "amountVnd", req.amountVnd()
-            )));
-            notificationService.ifPresent(ns -> ns.notifySafely(
-                    recipient, adminId, "WALLET_CREDITED", "WALLET", wallet.id(),
-                    "Quản trị viên đã cộng " + formatVnd(req.amountVnd()) + " vào Ví của bạn: " + req.reason().trim()
-            ));
+            final Long walletId = wallet.id();
+            final long amt = req.amountVnd();
+            final String reasonText = req.reason().trim();
+            runAfterCommit(() -> {
+                eventBroadcaster.ifPresent(b -> b.sendToUser(recipient, "WALLET_UPDATED", Map.of(
+                        "type", "ADMIN_ADJUSTMENT",
+                        "amountVnd", amt
+                )));
+                notificationService.ifPresent(ns -> ns.notifySafely(
+                        recipient, adminId, "WALLET_CREDITED", "WALLET", walletId,
+                        "Quản trị viên đã cộng " + formatVnd(amt) + " vào Ví của bạn: " + reasonText
+                ));
+            });
         }
 
         return Map.of(
@@ -211,20 +236,36 @@ public class AdminPaymentService {
     }
 
     private void notifyTeacherPayout(Long teacherId, Long adminId, Long payoutId, String type, String preview) {
-        eventBroadcaster.ifPresent(b -> b.sendToUser(teacherId, "WALLET_UPDATED", Map.of(
-                "type", type,
-                "payoutId", payoutId
-        )));
-        notificationService.ifPresent(ns -> ns.notifySafely(
-                teacherId, adminId, type, "PAYOUT", payoutId, preview
-        ));
+        runAfterCommit(() -> {
+            eventBroadcaster.ifPresent(b -> b.sendToUser(teacherId, "WALLET_UPDATED", Map.of(
+                    "type", type,
+                    "payoutId", payoutId
+            )));
+            notificationService.ifPresent(ns -> ns.notifySafely(
+                    teacherId, adminId, type, "PAYOUT", payoutId, preview
+            ));
+        });
+    }
+
+    private static void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     static String csvCell(String value) {
         if (value == null) return "\"\"";
         String s = value.replace("\r", " ").replace("\n", " ");
-        // Chống CSV Formula Injection (=, +, -, @, tab)
-        if (!s.isEmpty() && ("=+-@\t".indexOf(s.charAt(0)) >= 0)) {
+        // Chống CSV Formula Injection kể cả khi có khoảng trắng đầu dòng (=, +, -, @, tab, |)
+        String leading = s.stripLeading();
+        if (!leading.isEmpty() && ("=+-@\t|".indexOf(leading.charAt(0)) >= 0)) {
             s = "'" + s;
         }
         return "\"" + s.replace("\"", "\"\"") + "\"";

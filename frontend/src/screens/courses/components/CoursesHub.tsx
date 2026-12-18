@@ -117,12 +117,18 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
   const [checkoutJoinCode, setCheckoutJoinCode] = useState('');
   const [checkoutMethod, setCheckoutMethod] = useState<PaymentMethodOption>('WALLET');
   const [checkoutWallet, setCheckoutWallet] = useState<WalletSummary | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
 
   useEffect(() => {
     if (!checkoutTarget) return;
+    let active = true;
     setCheckoutMethod('WALLET');
-    paymentApi.getMyWallet().then(setCheckoutWallet).catch(() => {});
+    setCheckoutError(null);
+    paymentApi.getMyWallet().then((w) => {
+      if (active) setCheckoutWallet(w);
+    }).catch(() => {});
+    return () => { active = false; };
   }, [checkoutTarget]);
 
   // Create course modal (Teacher/Admin)
@@ -235,6 +241,7 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
     e.preventDefault();
     if (!checkoutTarget) return;
     setCheckingOut(true);
+    setCheckoutError(null);
     try {
       const res = await courseApi.checkoutCourse(checkoutTarget.id, {
         joinCode: checkoutTarget.enrollmentMode === 'CODE_ONLY' ? checkoutJoinCode.trim() : undefined,
@@ -252,10 +259,13 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
       notifyWalletChanged();
       setCheckoutTarget(null);
       setCheckoutJoinCode('');
+      setCheckoutError(null);
       showToast('success', res.message || `Đã thanh toán & đăng ký "${checkoutTarget.name}" thành công!`);
       onOpenCourse(res.course.id);
     } catch (err: any) {
-      showToast('error', err?.message || 'Thanh toán khóa học thất bại');
+      const msg = err?.message || 'Thanh toán khóa học thất bại';
+      setCheckoutError(msg);
+      showToast('error', msg);
     } finally {
       setCheckingOut(false);
     }
@@ -884,6 +894,12 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
                 </div>
               </div>
 
+              {checkoutError && (
+                <div className="p-3 rounded-xl bg-error-container/30 border border-error/40 text-xs font-semibold text-error">
+                  {checkoutError}
+                </div>
+              )}
+
               {checkoutTarget.enrollmentMode === 'CODE_ONLY' && (
                 <div>
                   <label className="block text-xs font-bold text-on-surface mb-1">Mã tham gia lớp *</label>
@@ -1206,24 +1222,23 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
                   placeholder="VD: 299000"
                   className="w-full px-3 py-2 rounded-xl border border-outline-variant bg-surface text-sm font-bold text-on-surface"
                 />
-                {(form.priceVnd || 0) > 0 ? (
-                  <div className="text-[11px] text-on-surface-variant flex flex-wrap justify-between gap-2">
-                    <span>
-                      Phí hệ thống (15%):{' '}
-                      <strong className="text-rose-700">
-                        {Math.round((form.priceVnd || 0) * 0.15).toLocaleString('vi-VN')}đ
-                      </strong>
-                      /HV
-                    </span>
-                    <span>
-                      Giảng viên thực nhận (85%):{' '}
-                      <strong className="text-emerald-700">
-                        {((form.priceVnd || 0) - Math.round((form.priceVnd || 0) * 0.15)).toLocaleString('vi-VN')}đ
-                      </strong>
-                      /HV
-                    </span>
-                  </div>
-                ) : (
+                {(form.priceVnd || 0) > 0 ? (() => {
+                  const rate = checkoutWallet?.commissionRate ?? 15;
+                  const feeVnd = Math.round((form.priceVnd || 0) * (rate / 100));
+                  const netVnd = (form.priceVnd || 0) - feeVnd;
+                  return (
+                    <div className="text-[11px] text-on-surface-variant flex flex-wrap justify-between gap-2">
+                      <span>
+                        Phí hệ thống ({rate}%):{' '}
+                        <strong className="text-rose-700">{feeVnd.toLocaleString('vi-VN')}đ</strong>/HV
+                      </span>
+                      <span>
+                        Giảng viên thực nhận ({100 - rate}%):{' '}
+                        <strong className="text-emerald-700">{netVnd.toLocaleString('vi-VN')}đ</strong>/HV
+                      </span>
+                    </div>
+                  );
+                })() : (
                   <div className="text-[11px] text-emerald-700 font-semibold">
                     Khóa học miễn phí — Học viên có thể tự đăng ký ngay không cần thanh toán.
                   </div>

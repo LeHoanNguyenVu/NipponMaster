@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +23,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
@@ -83,12 +85,22 @@ public class WalletController {
     @GetMapping("/payments/vnpay/return")
     @Operation(summary = "VNPay ReturnURL callback (verify HMAC-SHA512 và chuyển về trang kết quả Frontend)")
     public ResponseEntity<Void> handleVnPayReturn(@RequestParam Map<String, String> params) {
-        CallbackOutcome outcome = paymentOrderService.handleVnPayCallback(params);
+        String safeTxnRef = PaymentOrderService.sanitizeTxnRef(params != null ? params.get("vnp_TxnRef") : null);
+        String status = "ERROR";
+        try {
+            CallbackOutcome outcome = paymentOrderService.handleVnPayCallback(params);
+            if (outcome.txnRef() != null) {
+                safeTxnRef = PaymentOrderService.sanitizeTxnRef(outcome.txnRef());
+            }
+            status = outcome.status();
+        } catch (Exception ex) {
+            log.error("Unhandled error in VNPay ReturnURL txnRef={}: {}", safeTxnRef, ex.getMessage());
+        }
         String base = vnPayConfig.getFrontendResultUrl();
         String sep = base.contains("?") ? "&" : "?";
         String redirect = base + sep
-                + "txnRef=" + urlEncode(outcome.txnRef() != null ? outcome.txnRef() : "")
-                + "&status=" + urlEncode(outcome.status());
+                + "txnRef=" + urlEncode(safeTxnRef != null ? safeTxnRef : "")
+                + "&status=" + urlEncode(status);
         return ResponseEntity.status(HttpStatus.FOUND)
                 .header(HttpHeaders.LOCATION, URI.create(redirect).toString())
                 .build();
@@ -100,8 +112,14 @@ public class WalletController {
     @GetMapping("/payments/vnpay/ipn")
     @Operation(summary = "VNPay IPN callback (server-to-server, verify HMAC-SHA512)")
     public ResponseEntity<VnPayIpnResponse> handleVnPayIpn(@RequestParam Map<String, String> params) {
-        CallbackOutcome outcome = paymentOrderService.handleVnPayCallback(params);
-        return ResponseEntity.ok(outcome.ipnResponse());
+        try {
+            CallbackOutcome outcome = paymentOrderService.handleVnPayCallback(params);
+            return ResponseEntity.ok(outcome.ipnResponse());
+        } catch (Exception ex) {
+            String safeTxnRef = PaymentOrderService.sanitizeTxnRef(params != null ? params.get("vnp_TxnRef") : null);
+            log.error("Unhandled error in VNPay IPN txnRef={}: {}", safeTxnRef, ex.getMessage());
+            return ResponseEntity.ok(new VnPayIpnResponse("99", "Unknown error"));
+        }
     }
 
     private static Long currentUserId(Authentication auth) {
@@ -117,7 +135,7 @@ public class WalletController {
             return false;
         }
         for (GrantedAuthority ga : auth.getAuthorities()) {
-            if ("ROLE_ADMIN".equals(ga.getAuthority())) {
+            if ("ROLE_ADMIN".equals(ga.getAuthority()) || "ROLE_SYSTEM".equals(ga.getAuthority())) {
                 return true;
             }
         }
@@ -125,10 +143,6 @@ public class WalletController {
     }
 
     private static String extractClientIp(HttpServletRequest req) {
-        String forwarded = req.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
         return req.getRemoteAddr();
     }
 

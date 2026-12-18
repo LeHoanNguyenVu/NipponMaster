@@ -6,12 +6,16 @@ import com.nihongo.api.modules.payment.wallet.WalletDtos.WalletSummaryDto;
 import com.nihongo.api.modules.payment.wallet.WalletRepository.WalletRow;
 import com.nihongo.api.modules.payment.wallet.WalletService;
 import com.nihongo.api.modules.social.common.SocialEventBroadcaster;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import com.nihongo.api.modules.social.notification.SocialNotificationService;
 import com.nihongo.api.modules.teacher.course.CourseDtos.TeacherRevenueSummaryDto;
 import com.nihongo.api.modules.teacher.course.CourseService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.List;
 import java.util.Locale;
@@ -30,6 +34,9 @@ public class TeacherPayoutService {
     private final CourseService courseService;
     private final Optional<SocialNotificationService> notificationService;
     private final Optional<SocialEventBroadcaster> eventBroadcaster;
+
+    @Autowired(required = false)
+    private SocialRateLimiter rateLimiter;
 
     @Transactional
     public TeacherWalletDashboardDto getTeacherWalletDashboard(Long teacherId) {
@@ -56,8 +63,18 @@ public class TeacherPayoutService {
 
     @Transactional
     public PayoutRequestDto requestPayout(Long teacherId, CreatePayoutRequest req) {
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit("teacher_payout_req", teacherId, 5, 3600L, "Bạn gửi quá nhiều yêu cầu rút tiền trong 1 giờ. Vui lòng thử lại sau.");
+        }
         BankAccountDto bank = payoutRepository.findBankAccountByTeacher(teacherId)
                 .orElseThrow(() -> new BusinessException("Vui lòng cài đặt tài khoản ngân hàng nhận tiền trước khi gửi yêu cầu rút tiền"));
+
+        long pendingCount = payoutRepository.findPayoutsByTeacher(teacherId, 10).stream()
+                .filter(p -> "PENDING".equals(p.status()))
+                .count();
+        if (pendingCount >= 5) {
+            throw new BusinessException("Bạn đang có 5 yêu cầu rút tiền chờ duyệt. Vui lòng chờ Quản trị viên xử lý trước khi tạo thêm.");
+        }
 
         long minPayout = walletService.getMinPayoutVnd();
         long amount = req.amountVnd();
@@ -89,26 +106,42 @@ public class TeacherPayoutService {
         PayoutRequestDto created = payoutRepository.findPayoutById(payoutId)
                 .orElseThrow(() -> new IllegalStateException("Không thể tải phiếu rút tiền vừa tạo"));
 
-        // Gửi thông báo SSE tới Admin & đồng bộ Ví Teacher
-        eventBroadcaster.ifPresent(b -> b.sendToUser(teacherId, "WALLET_UPDATED", Map.of(
-                "type", "PAYOUT_LOCK",
-                "payoutId", payoutId,
-                "amountVnd", amount
-        )));
-        notificationService.ifPresent(ns -> {
-            for (Long adminId : payoutRepository.findActiveAdminIds()) {
-                ns.notifySafely(
-                        adminId,
-                        teacherId,
-                        "PAYOUT_REQUESTED",
-                        "PAYOUT",
-                        payoutId,
-                        "Giảng viên gửi yêu cầu rút " + formatVnd(amount) + " về " + bank.bankCode()
-                );
-            }
+        // Gửi thông báo SSE tới Admin & đồng bộ Ví Teacher SAU KHI transaction commit
+        List<Long> adminIds = notificationService.isPresent() ? payoutRepository.findActiveAdminIds() : List.of();
+        runAfterCommit(() -> {
+            eventBroadcaster.ifPresent(b -> b.sendToUser(teacherId, "WALLET_UPDATED", Map.of(
+                    "type", "PAYOUT_LOCK",
+                    "payoutId", payoutId,
+                    "amountVnd", amount
+            )));
+            notificationService.ifPresent(ns -> {
+                for (Long adminId : adminIds) {
+                    ns.notifySafely(
+                            adminId,
+                            teacherId,
+                            "PAYOUT_REQUESTED",
+                            "PAYOUT",
+                            payoutId,
+                            "Giảng viên gửi yêu cầu rút " + formatVnd(amount) + " về " + bank.bankCode()
+                    );
+                }
+            });
         });
 
         return created;
+    }
+
+    private static void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private static String maskAccount(String acct) {

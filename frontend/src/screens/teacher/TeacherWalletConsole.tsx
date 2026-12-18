@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -42,6 +42,7 @@ export default function TeacherWalletConsole() {
   const [showTopUp, setShowTopUp] = useState(false);
 
   // Bank Account Form
+  const bankInitializedRef = useRef(false);
   const [bankCode, setBankCode] = useState('NCB');
   const [accountNumber, setAccountNumber] = useState('');
   const [accountHolderName, setAccountHolderName] = useState('');
@@ -53,12 +54,14 @@ export default function TeacherWalletConsole() {
   const [payoutNote, setPayoutNote] = useState('');
   const [submittingPayout, setSubmittingPayout] = useState(false);
 
-  const loadDashboard = useCallback(async () => {
+  const loadDashboard = useCallback(async (opts?: { showSpinner?: boolean; syncBankForm?: boolean }) => {
     try {
+      if (opts?.showSpinner) setLoading(true);
       setError(null);
       const res = await paymentApi.getTeacherWallet();
       setData(res);
-      if (res.bankAccount) {
+      if (res.bankAccount && (!bankInitializedRef.current || opts?.syncBankForm)) {
+        bankInitializedRef.current = true;
         setBankCode(res.bankAccount.bankCode);
         setAccountNumber(res.bankAccount.accountNumber);
         setAccountHolderName(res.bankAccount.accountHolderName);
@@ -79,7 +82,7 @@ export default function TeacherWalletConsole() {
   useEffect(() => {
     loadDashboard();
     const unsub = subscribeSocialEvents((evt) => {
-      if (evt.type === 'WALLET_UPDATED' || evt.type === 'NOTIFICATION') {
+      if (evt.type === 'WALLET_UPDATED') {
         loadDashboard();
       }
     });
@@ -105,7 +108,7 @@ export default function TeacherWalletConsole() {
         branchName: branchName.trim() || undefined,
       });
       setFeedback({ type: 'success', text: 'Đã lưu tài khoản ngân hàng nhận tiền thành công!' });
-      await loadDashboard();
+      await loadDashboard({ syncBankForm: true });
     } catch (err: any) {
       setFeedback({ type: 'error', text: err?.message || 'Không thể lưu tài khoản ngân hàng.' });
     } finally {
@@ -164,7 +167,7 @@ export default function TeacherWalletConsole() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={loadDashboard}
+            onClick={() => loadDashboard({ showSpinner: true })}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-outline-variant bg-surface-container-lowest text-xs font-bold text-on-surface-variant hover:text-on-surface cursor-pointer"
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Làm mới
@@ -498,12 +501,17 @@ export default function TeacherWalletConsole() {
               <div className="divide-y divide-outline-variant/30">
                 {wallet.recentTransactions.map((tx) => {
                   const isCredit = tx.direction === 'CREDIT';
+                  const isSettle = tx.direction === 'SETTLE';
                   return (
                     <div key={tx.id} className="px-5 py-3 flex items-center justify-between gap-3">
                       <div className="flex items-start gap-3 min-w-0">
                         <div
                           className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                            isCredit ? 'bg-emerald-500/15 text-emerald-700' : 'bg-rose-500/15 text-rose-700'
+                            isCredit
+                              ? 'bg-emerald-500/15 text-emerald-700'
+                              : isSettle
+                                ? 'bg-sky-500/15 text-sky-700'
+                                : 'bg-rose-500/15 text-rose-700'
                           }`}
                         >
                           {isCredit ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}
@@ -515,8 +523,12 @@ export default function TeacherWalletConsole() {
                           </p>
                         </div>
                       </div>
-                      <span className={`text-xs font-black font-mono shrink-0 ${isCredit ? 'text-emerald-700' : 'text-rose-600'}`}>
-                        {isCredit ? '+' : '-'}
+                      <span
+                        className={`text-xs font-black font-mono shrink-0 ${
+                          isCredit ? 'text-emerald-700' : isSettle ? 'text-sky-700' : 'text-rose-600'
+                        }`}
+                      >
+                        {isCredit ? '+' : isSettle ? 'Giải ngân ' : '-'}
                         {formatVnd(tx.amountVnd)}
                       </span>
                     </div>

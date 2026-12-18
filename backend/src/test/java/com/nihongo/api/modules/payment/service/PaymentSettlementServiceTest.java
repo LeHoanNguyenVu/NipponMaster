@@ -97,6 +97,10 @@ class PaymentSettlementServiceTest {
         when(walletService.getCommissionRate()).thenReturn(new BigDecimal("15.00"));
         when(courseRepository.insertCoursePayment(5L, 61L, 62L, 500_000L, 15.0, 75_000L, 425_000L, "WALLET"))
                 .thenReturn(99L);
+        when(walletService.credit(eq(11L), eq(425_000L), eq("TEACHER_EARNING"), anyString(), eq(99L), anyString(), anyString()))
+                .thenReturn(true);
+        when(walletService.credit(eq(1L), eq(75_000L), eq("PLATFORM_COMMISSION"), anyString(), eq(99L), anyString(), anyString()))
+                .thenReturn(true);
 
         CheckoutCourseResponse res = settlementService.checkoutCourse(
                 5L, 62L, false, new CheckoutCourseRequest(null, "WALLET"), "127.0.0.1"
@@ -164,7 +168,7 @@ class PaymentSettlementServiceTest {
         when(planRepository.findById(3L)).thenReturn(Optional.of(plan));
         when(walletService.getOrCreateUserWallet(62L)).thenReturn(studentW);
         when(walletService.getOrCreatePlatformWallet()).thenReturn(platformW);
-        when(subscriptionService.createSubscription(eq(62L), eq(3L), eq("WALLET"), anyString())).thenReturn(subResp);
+        when(subscriptionService.createSubscription(eq(62L), eq(3L), eq("WALLET"), anyString(), eq(399_000L))).thenReturn(subResp);
 
         Map<String, Object> result = settlementService.checkoutSubscription(62L, 3L, "WALLET", "127.0.0.1");
 
@@ -225,5 +229,48 @@ class PaymentSettlementServiceTest {
         assertEquals("REDIRECT", res.mode());
         assertEquals("NM261218DIR001", res.txnRef());
         assertTrue(res.paymentUrl().contains("sandbox.vnpayment.vn"));
+    }
+
+    @Test
+    void directCourseCallbackWhenClassroomFull_refundsToStudentWalletWithoutRollingBack() {
+        CourseRow fullCourse = new CourseRow(
+                5L, "Lớp N3 Thực Chiến", "Mô tả", "N3-01", "HK1-2026", "N3",
+                "emerald", "PUBLIC", "PUBLISHED", "CODE-123", null,
+                61L, "Sensei Minh", "teacher@test.local", null,
+                50, 50, false, false, 1, 5, 500_000L, OffsetDateTime.now(ZoneOffset.UTC)
+        );
+        WalletRow studentW = new WalletRow(10L, "USER", 62L, 0L, 0L, 0L, 0L, 0L, 0L);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        PaymentOrderRow order = new PaymentOrderRow(
+                30L, "NM261218FULL01", 62L, PaymentOrderService.ORDER_COURSE_DIRECT, 5L, 500_000L,
+                PaymentOrderService.GATEWAY_VNPAY, "PAID", null, "1456", "NCB", "00", now, now.plusMinutes(15), now
+        );
+
+        when(courseRepository.findCourseById(5L, 62L)).thenReturn(Optional.of(fullCourse));
+        when(walletService.getOrCreateUserWallet(62L)).thenReturn(studentW);
+        when(walletService.credit(eq(10L), eq(500_000L), eq("TOP_UP"), eq("PAYMENT_ORDER"), eq(30L), eq("order:fallback-refund:NM261218FULL01"), anyString()))
+                .thenReturn(true);
+
+        assertDoesNotThrow(() -> settlementService.settlePaidOrder(order));
+        verify(walletService).credit(eq(10L), eq(500_000L), eq("TOP_UP"), eq("PAYMENT_ORDER"), eq(30L), eq("order:fallback-refund:NM261218FULL01"), contains("sĩ số"));
+        verify(courseRepository, never()).upsertEnrollment(anyLong(), anyLong());
+    }
+
+    @Test
+    void directSubscriptionCallbackWhenAlreadyOwned_refundsToStudentWalletWithoutThrowing() {
+        SubscriptionPlan plan = jlptPlan(3L, "Gói JLPT N3", User.JlptLevel.N3, 399_000L);
+        WalletRow studentW = new WalletRow(10L, "USER", 62L, 0L, 0L, 0L, 0L, 0L, 0L);
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        PaymentOrderRow order = new PaymentOrderRow(
+                31L, "NM261218SUBDUP", 62L, PaymentOrderService.ORDER_SUBSCRIPTION_DIRECT, 3L, 399_000L,
+                PaymentOrderService.GATEWAY_VNPAY, "PAID", null, "1457", "NCB", "00", now, now.plusMinutes(15), now
+        );
+
+        when(planRepository.findById(3L)).thenReturn(Optional.of(plan));
+        doThrow(new BusinessException("Bạn đã sở hữu gói N3 rồi!")).when(subscriptionService).assertCanPurchasePlan(62L, plan);
+        when(walletService.getOrCreateUserWallet(62L)).thenReturn(studentW);
+
+        assertDoesNotThrow(() -> settlementService.settlePaidOrder(order));
+        verify(walletService).credit(eq(10L), eq(399_000L), eq("TOP_UP"), eq("PAYMENT_ORDER"), eq(31L), eq("order:fallback-refund:NM261218SUBDUP"), contains("đã sở hữu"));
     }
 }

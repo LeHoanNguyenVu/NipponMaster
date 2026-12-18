@@ -50,16 +50,15 @@ export default function WalletScreen({ onNavigate }: WalletScreenProps) {
 }
 
 function StudentWalletView({ onNavigate }: WalletScreenProps) {
-  const isTeacher = false;
-
   const [wallet, setWallet] = useState<WalletSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [txFilter, setTxFilter] = useState<'ALL' | 'TOP_UP' | 'SPEND' | 'EARN'>('ALL');
+  const [txFilter, setTxFilter] = useState<'ALL' | 'TOP_UP' | 'SPEND'>('ALL');
   const [showTopUp, setShowTopUp] = useState(false);
 
-  const loadWallet = useCallback(async () => {
+  const loadWallet = useCallback(async (showSpinner = false) => {
     try {
+      if (showSpinner) setLoading(true);
       setError(null);
       const data = await paymentApi.getMyWallet();
       setWallet(data);
@@ -88,8 +87,7 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
   const filteredTx: WalletTransaction[] = (wallet?.recentTransactions || []).filter((tx) => {
     if (txFilter === 'ALL') return true;
     if (txFilter === 'TOP_UP') return tx.txType === 'TOP_UP' || tx.txType === 'ADMIN_ADJUSTMENT';
-    if (txFilter === 'SPEND') return tx.txType === 'COURSE_PURCHASE' || tx.txType === 'SUBSCRIPTION_PURCHASE';
-    return tx.txType === 'TEACHER_EARNING' || tx.txType.startsWith('PAYOUT');
+    return tx.txType === 'COURSE_PURCHASE' || tx.txType === 'SUBSCRIPTION_PURCHASE';
   });
 
   return (
@@ -104,16 +102,14 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
             Ví & Lịch sử Thanh toán
           </h1>
           <p className="text-sm text-on-surface-variant mt-0.5">
-            {isTeacher
-              ? 'Quản lý số dư ví cá nhân, doanh thu tự động từ học viên và lịch sử giao dịch.'
-              : 'Nạp tiền qua VNPay Sandbox (NCB) để mua khóa học Giảng viên hoặc mở khóa gói JLPT hệ thống.'}
+            Nạp tiền qua VNPay Sandbox (NCB) để mua khóa học Giảng viên hoặc mở khóa gói JLPT hệ thống.
           </p>
         </div>
 
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={loadWallet}
+            onClick={() => loadWallet(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-outline-variant bg-surface-container-lowest text-xs font-bold text-on-surface-variant hover:text-on-surface cursor-pointer"
           >
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Làm mới
@@ -164,7 +160,7 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
                 >
                   + Nạp tiền ngay
                 </button>
-                {!isTeacher && onNavigate && (
+                {onNavigate && (
                   <>
                     <button
                       type="button"
@@ -187,30 +183,20 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
 
             <div className="rounded-2xl bg-surface-container-lowest border border-outline-variant/60 p-5 flex flex-col justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">
-                {isTeacher ? 'Tổng doanh thu ròng' : 'Tổng tiền đã nạp'}
+                Tổng tiền đã nạp
               </span>
               <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-2">
-                {formatVnd(isTeacher ? wallet.totalEarnedVnd : wallet.totalDepositedVnd)}
+                {formatVnd(wallet.totalDepositedVnd)}
               </p>
-              <p className="text-[11px] text-on-surface-variant mt-2">
-                {isTeacher
-                  ? `Tỷ lệ chia nền tảng hiện tại: ${wallet.commissionRate}%`
-                  : 'Qua cổng VNPay Sandbox (NCB)'}
-              </p>
+              <p className="text-[11px] text-on-surface-variant mt-2">Qua cổng VNPay Sandbox (NCB)</p>
             </div>
 
             <div className="rounded-2xl bg-surface-container-lowest border border-outline-variant/60 p-5 flex flex-col justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">
-                {isTeacher ? 'Đang chờ rút (Locked)' : 'Tổng đã chi tiêu'}
+                Tổng đã chi tiêu
               </span>
-              <p className="text-2xl font-black text-on-surface mt-2">
-                {formatVnd(isTeacher ? wallet.lockedBalanceVnd : wallet.totalSpentVnd)}
-              </p>
-              <p className="text-[11px] text-on-surface-variant mt-2">
-                {isTeacher
-                  ? `Đã rút thành công: ${formatVnd(wallet.totalWithdrawnVnd)}`
-                  : 'Khóa học & gói JLPT đã mua'}
-              </p>
+              <p className="text-2xl font-black text-on-surface mt-2">{formatVnd(wallet.totalSpentVnd)}</p>
+              <p className="text-[11px] text-on-surface-variant mt-2">Khóa học & gói JLPT đã mua</p>
             </div>
           </div>
 
@@ -226,7 +212,6 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
                   { id: 'ALL', label: 'Tất cả' },
                   { id: 'TOP_UP', label: 'Nạp tiền' },
                   { id: 'SPEND', label: 'Mua học liệu' },
-                  ...(isTeacher ? [{ id: 'EARN', label: 'Doanh thu / Rút' }] : []),
                 ].map((f) => (
                   <button
                     key={f.id}
@@ -259,6 +244,7 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
               <div className="divide-y divide-outline-variant/30">
                 {filteredTx.map((tx) => {
                   const isCredit = tx.direction === 'CREDIT';
+                  const isSettle = tx.direction === 'SETTLE';
                   return (
                     <div
                       key={tx.id}
@@ -269,7 +255,9 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
                           className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
                             isCredit
                               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                              : 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
+                              : isSettle
+                                ? 'bg-sky-500/15 text-sky-700 dark:text-sky-400'
+                                : 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
                           }`}
                         >
                           {isCredit ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}
@@ -288,10 +276,14 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
                       </div>
                       <div
                         className={`text-sm font-black font-mono shrink-0 ${
-                          isCredit ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                          isCredit
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : isSettle
+                              ? 'text-sky-700 dark:text-sky-400'
+                              : 'text-rose-600 dark:text-rose-400'
                         }`}
                       >
-                        {isCredit ? '+' : '-'}
+                        {isCredit ? '+' : isSettle ? 'Giải ngân ' : '-'}
                         {formatVnd(tx.amountVnd)}
                       </div>
                     </div>

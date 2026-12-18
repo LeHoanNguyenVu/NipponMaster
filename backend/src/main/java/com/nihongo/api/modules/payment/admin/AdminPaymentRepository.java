@@ -34,20 +34,36 @@ public class AdminPaymentRepository {
     }
 
     public OverviewMetricsRow loadOverviewMetrics() {
-        long subRev = queryLong("SELECT COALESCE(SUM(amount_vnd), 0) FROM public.wallet_transactions WHERE tx_type = 'SUBSCRIPTION_REVENUE'");
-        long subCount = queryLong("SELECT COUNT(*) FROM public.wallet_transactions WHERE tx_type = 'SUBSCRIPTION_REVENUE'");
-        long courseComm = queryLong("SELECT COALESCE(SUM(amount_vnd), 0) FROM public.wallet_transactions WHERE tx_type = 'PLATFORM_COMMISSION'");
-        long courseGross = queryLong("SELECT COALESCE(SUM(amount_vnd), 0) FROM public.course_payments WHERE status = 'PAID'");
-        long courseCount = queryLong("SELECT COUNT(*) FROM public.course_payments WHERE status = 'PAID'");
-        long teacherEarned = queryLong("SELECT COALESCE(SUM(amount_vnd), 0) FROM public.wallet_transactions WHERE tx_type = 'TEACHER_EARNING'");
-        long totalTopUp = queryLong("SELECT COALESCE(SUM(amount_vnd), 0) FROM public.wallet_transactions WHERE tx_type = 'TOP_UP'");
-        long totalWithdrawn = queryLong("SELECT COALESCE(SUM(amount_vnd), 0) FROM public.wallet_transactions WHERE tx_type = 'PAYOUT_COMPLETED'");
-        long pendingPayoutCnt = queryLong("SELECT COUNT(*) FROM public.payout_requests WHERE status = 'PENDING'");
-        long pendingPayoutVnd = queryLong("SELECT COALESCE(SUM(amount_vnd), 0) FROM public.payout_requests WHERE status = 'PENDING'");
+        long[] wt = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(amount_vnd) FILTER (WHERE tx_type = 'SUBSCRIPTION_REVENUE'), 0),
+                       COUNT(*) FILTER (WHERE tx_type = 'SUBSCRIPTION_REVENUE'),
+                       COALESCE(SUM(amount_vnd) FILTER (WHERE tx_type = 'PLATFORM_COMMISSION'), 0),
+                       COALESCE(SUM(amount_vnd) FILTER (WHERE tx_type = 'TEACHER_EARNING'), 0),
+                       COALESCE(SUM(amount_vnd) FILTER (WHERE tx_type = 'TOP_UP'), 0),
+                       COALESCE(SUM(amount_vnd) FILTER (WHERE tx_type = 'PAYOUT_COMPLETED'), 0)
+                FROM public.wallet_transactions
+                """, (rs, i) -> new long[]{
+                rs.getLong(1), rs.getLong(2), rs.getLong(3),
+                rs.getLong(4), rs.getLong(5), rs.getLong(6)
+        });
+        long[] cp = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(amount_vnd), 0), COUNT(*)
+                FROM public.course_payments
+                WHERE status = 'PAID'
+                """, (rs, i) -> new long[]{rs.getLong(1), rs.getLong(2)});
+        long[] pr = jdbc.queryForObject("""
+                SELECT COUNT(*), COALESCE(SUM(amount_vnd), 0)
+                FROM public.payout_requests
+                WHERE status = 'PENDING'
+                """, (rs, i) -> new long[]{rs.getLong(1), rs.getLong(2)});
+
+        long[] safeWt = wt != null ? wt : new long[6];
+        long[] safeCp = cp != null ? cp : new long[2];
+        long[] safePr = pr != null ? pr : new long[2];
 
         return new OverviewMetricsRow(
-                subRev, subCount, courseComm, courseGross, courseCount,
-                teacherEarned, totalTopUp, totalWithdrawn, pendingPayoutCnt, pendingPayoutVnd
+                safeWt[0], safeWt[1], safeWt[2], safeCp[0], safeCp[1],
+                safeWt[3], safeWt[4], safeWt[5], safePr[0], safePr[1]
         );
     }
 

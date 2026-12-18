@@ -10,12 +10,19 @@ import com.nihongo.api.modules.payment.wallet.WalletRepository.PaymentOrderRow;
 import com.nihongo.api.modules.payment.wallet.WalletRepository.WalletRow;
 import com.nihongo.api.modules.payment.wallet.WalletService;
 import com.nihongo.api.modules.social.common.SocialEventBroadcaster;
+import com.nihongo.api.modules.social.common.SocialRateLimiter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
@@ -47,6 +54,12 @@ public class PaymentOrderService {
     private final Optional<SocialEventBroadcaster> eventBroadcaster;
     private final ObjectProvider<DirectOrderSettlementHandler> settlementHandlers;
 
+    @Autowired(required = false)
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired(required = false)
+    private SocialRateLimiter rateLimiter;
+
     /**
      * Extension hook cho Phase 2 (COURSE_DIRECT, SUBSCRIPTION_DIRECT) xử lý sau khi cổng thanh toán xác nhận PAID.
      */
@@ -66,6 +79,9 @@ public class PaymentOrderService {
 
     @Transactional
     public PaymentOrderDto createTopUpOrder(Long userId, long amountVnd, String requestedGateway, String clientIp) {
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit("payment_topup", userId, 15, 600L, "Bạn thao tác nạp tiền quá nhanh. Vui lòng thử lại sau ít phút.");
+        }
         long minTopup = walletService.getMinTopupVnd();
         long maxTopup = walletService.getMaxTopupVnd();
         if (amountVnd < minTopup || amountVnd > maxTopup) {
@@ -100,8 +116,24 @@ public class PaymentOrderService {
             String clientIp
     ) {
         String gateway = resolveGateway(requestedGateway);
-        String txnRef = generateTxnRef();
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+
+        // Chống tạo trùng đơn direct đang PENDING cho cùng mục tiêu
+        if (targetId != null && (ORDER_COURSE_DIRECT.equals(orderType) || ORDER_SUBSCRIPTION_DIRECT.equals(orderType))) {
+            Optional<PaymentOrderRow> existingPending = walletRepository.findActivePendingOrder(
+                    userId, orderType, targetId, amountVnd, gateway
+            );
+            if (existingPending.isPresent()) {
+                PaymentOrderRow existing = existingPending.get();
+                OffsetDateTime exp = existing.expiresAt() != null ? existing.expiresAt() : now.plusMinutes(15);
+                String reusedUrl = GATEWAY_VNPAY.equals(gateway)
+                        ? vnPayGatewayService.buildPaymentUrl(existing.txnRef(), amountVnd, orderInfo, clientIp, now, exp)
+                        : vnPayConfig.getFrontendResultUrl() + "?txnRef=" + existing.txnRef() + "&mode=simulator";
+                return toDto(existing, reusedUrl);
+            }
+        }
+
+        String txnRef = generateTxnRef();
         OffsetDateTime expiresAt = now.plusMinutes(15);
 
         PaymentOrderRow saved = walletRepository.insertOrder(
@@ -130,12 +162,23 @@ public class PaymentOrderService {
      */
     @Transactional
     public CallbackOutcome handleVnPayCallback(Map<String, String> params) {
-        String txnRef = params != null ? params.get("vnp_TxnRef") : null;
+        String rawTxnRef = params != null ? params.get("vnp_TxnRef") : null;
+        String txnRef = sanitizeTxnRef(rawTxnRef);
         if (!vnPayGatewayService.verifyCallbackSignature(params)) {
             log.warn("VNPay callback invalid HMAC signature for txnRef={}", txnRef);
             return new CallbackOutcome(
                     new VnPayIpnResponse("97", "Invalid Checksum"),
                     txnRef, "INVALID_SIGNATURE", "Chữ ký xác thực VNPay không hợp lệ"
+            );
+        }
+
+        String receivedTmn = params.getOrDefault("vnp_TmnCode", "").trim();
+        String configuredTmn = vnPayConfig.getTmnCode() != null ? vnPayConfig.getTmnCode().trim() : "";
+        if (configuredTmn.isEmpty() || !configuredTmn.equals(receivedTmn)) {
+            log.warn("VNPay callback TmnCode mismatch for txnRef={}", txnRef);
+            return new CallbackOutcome(
+                    new VnPayIpnResponse("97", "Invalid Checksum"),
+                    txnRef, "INVALID_SIGNATURE", "Mã định danh merchant VNPay không khớp"
             );
         }
 
@@ -155,6 +198,13 @@ public class PaymentOrderService {
         }
 
         PaymentOrderRow order = lockedOpt.get();
+        if (!GATEWAY_VNPAY.equals(order.gateway())) {
+            return new CallbackOutcome(
+                    new VnPayIpnResponse("01", "Order not Found"),
+                    txnRef, "INVALID_GATEWAY", "Đơn thanh toán không thuộc cổng VNPay Sandbox"
+            );
+        }
+
         long receivedAmountX100;
         try {
             receivedAmountX100 = Long.parseLong(params.getOrDefault("vnp_Amount", "-1"));
@@ -180,16 +230,29 @@ public class PaymentOrderService {
                     txnRef, "PAID", "Giao dịch đã được xác nhận trước đó"
             );
         }
+        if (!"PENDING".equals(order.status())) {
+            return new CallbackOutcome(
+                    new VnPayIpnResponse("02", "Order already confirmed"),
+                    txnRef, order.status(), "Đơn hàng không còn ở trạng thái chờ xử lý (" + order.status() + ")"
+            );
+        }
 
-        String responseCode = params.getOrDefault("vnp_ResponseCode", "");
-        String txStatus = params.getOrDefault("vnp_TransactionStatus", "");
+        String responseCode = params.getOrDefault("vnp_ResponseCode", "").trim();
+        String txStatus = params.getOrDefault("vnp_TransactionStatus", "").trim();
         String gatewayTxNo = params.get("vnp_TransactionNo");
         String bankCode = params.get("vnp_BankCode");
         String rawJson = sanitizeCallbackJson(params);
 
-        boolean success = "00".equals(responseCode) && (txStatus.isBlank() || "00".equals(txStatus));
+        // Bắt buộc cả vnp_ResponseCode=00 và vnp_TransactionStatus=00 (không chấp nhận rỗng)
+        boolean success = "00".equals(responseCode) && "00".equals(txStatus);
         if (success) {
-            walletRepository.markOrderPaid(order.id(), gatewayTxNo, bankCode, responseCode, rawJson);
+            int updated = walletRepository.markOrderPaid(order.id(), gatewayTxNo, bankCode, responseCode, rawJson);
+            if (updated == 0) {
+                return new CallbackOutcome(
+                        new VnPayIpnResponse("02", "Order already confirmed"),
+                        txnRef, "PAID", "Giao dịch đã được xác nhận trước đó"
+                );
+            }
             settlePaidOrder(order);
             return new CallbackOutcome(
                     new VnPayIpnResponse("00", "Confirm Success"),
@@ -226,8 +289,11 @@ public class PaymentOrderService {
         if (!"PENDING".equals(order.status())) {
             throw new BusinessException("Đơn thanh toán không còn ở trạng thái chờ xử lý");
         }
+        if (rateLimiter != null) {
+            rateLimiter.checkLimit("payment_sim_confirm", userId, 20, 600L, "Quá nhiều lượt xác nhận OTP Sandbox. Vui lòng thử lại sau.");
+        }
         if (order.expiresAt() != null && OffsetDateTime.now(ZoneOffset.UTC).isAfter(order.expiresAt())) {
-            walletRepository.markOrderFailed(order.id(), null, "NCB_SIM", "EXPIRED", null);
+            markOrderExpiredCommitted(order.id(), "NCB_SIM");
             throw new BusinessException("Đơn thanh toán đã hết hạn, vui lòng tạo đơn mới");
         }
         if (!DEV_OTP.equals(otp != null ? otp.trim() : "")) {
@@ -235,8 +301,10 @@ public class PaymentOrderService {
         }
 
         String simTxNo = "SIM" + System.currentTimeMillis();
-        walletRepository.markOrderPaid(order.id(), simTxNo, "NCB_SIM", "00", "{\"mode\":\"DEV_SIMULATOR\"}");
-        settlePaidOrder(order);
+        int updated = walletRepository.markOrderPaid(order.id(), simTxNo, "NCB_SIM", "00", "{\"mode\":\"DEV_SIMULATOR\"}");
+        if (updated == 1) {
+            settlePaidOrder(order);
+        }
 
         PaymentOrderRow refreshed = walletRepository.findOrderByTxnRef(txnRef).orElse(order);
         return toDto(refreshed, null);
@@ -266,11 +334,11 @@ public class PaymentOrderService {
                             + " (" + order.txnRef() + ")"
             );
             if (credited) {
-                eventBroadcaster.ifPresent(b -> b.sendToUser(order.userId(), "WALLET_UPDATED", Map.of(
+                runAfterCommit(() -> eventBroadcaster.ifPresent(b -> b.sendToUser(order.userId(), "WALLET_UPDATED", Map.of(
                         "txnRef", order.txnRef(),
                         "amountVnd", order.amountVnd(),
                         "type", "TOP_UP"
-                )));
+                ))));
             }
             return;
         }
@@ -317,6 +385,35 @@ public class PaymentOrderService {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private void markOrderExpiredCommitted(Long orderId, String bankCode) {
+        if (transactionManager != null) {
+            TransactionTemplate tpl = new TransactionTemplate(transactionManager);
+            tpl.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            tpl.executeWithoutResult(status -> walletRepository.markOrderExpired(orderId, bankCode));
+        } else {
+            walletRepository.markOrderExpired(orderId, bankCode);
+        }
+    }
+
+    private static void runAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
+    }
+
+    public static String sanitizeTxnRef(String raw) {
+        if (raw == null) return null;
+        String clean = raw.replaceAll("[^A-Za-z0-9_-]", "");
+        return clean.length() > 64 ? clean.substring(0, 64) : clean;
     }
 
     private static String generateTxnRef() {

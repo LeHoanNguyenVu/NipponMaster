@@ -101,12 +101,17 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
   // Nhận thông báo tức thì qua SSE push; chỉ poll dự phòng 120s (hoặc 30s nếu SSE tạm ngắt)
   useEffect(() => {
     if (!user?.id) return;
+    let active = true;
+    const roleLower = (user.role || '').toLowerCase();
+    const hasPersonalWallet = roleLower !== 'admin' && roleLower !== 'system';
     syncRemoteNotifications();
     const unsubscribe = subscribeSocialEvents((evt) => {
       if (evt.type === 'NOTIFICATION') {
         syncRemoteNotifications();
-      } else if (evt.type === 'WALLET_UPDATED') {
-        paymentApi.getMyWallet().then((w) => setWalletBalance(w.balanceVnd)).catch(() => {});
+      } else if (evt.type === 'WALLET_UPDATED' && hasPersonalWallet) {
+        paymentApi.getMyWallet().then((w) => {
+          if (active) setWalletBalance(w.balanceVnd);
+        }).catch(() => {});
       }
     });
     const timer = window.setInterval(() => {
@@ -120,11 +125,12 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
       }
     }, 120_000);
     return () => {
+      active = false;
       unsubscribe();
       window.clearInterval(timer);
       window.clearInterval(safetyTimer);
     };
-  }, [user?.id, syncRemoteNotifications]);
+  }, [user?.id, user?.role, syncRemoteNotifications]);
 
   const handleNotificationClick = (item: NotificationItem) => {
     markAsRead(item.id);

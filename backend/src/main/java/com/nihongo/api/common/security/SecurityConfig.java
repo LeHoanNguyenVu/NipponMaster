@@ -61,10 +61,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/exams/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/placement-test/questions").permitAll()
 
-                        // Cho phép xem danh sách gói học (public pricing) và webhook/callback thanh toán (verify bằng chữ ký HMAC)
+                        // Cho phép xem danh sách gói học (public pricing) và callback VNPay (verify bằng chữ ký HMAC-SHA512)
                         .requestMatchers(HttpMethod.GET, "/api/v1/subscriptions/plans").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/subscriptions/trial-status").permitAll()
-                        .requestMatchers("/api/v1/payments/webhook").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/payments/vnpay/return", "/api/v1/payments/vnpay/ipn").permitAll()
 
                         // Cho phép thử nghiệm vẽ Kanji Canvas & OCR
