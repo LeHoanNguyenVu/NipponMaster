@@ -217,7 +217,12 @@ public final class CourseDtos {
             String mode,
             String message,
             CourseCardDto course,
-            CoursePaymentDto payment
+            CoursePaymentDto payment,
+            String paymentUrl,
+            String txnRef
     ) {
+        public CheckoutCourseResponse(String mode, String message, CourseCardDto course, CoursePaymentDto payment) {
+            this(mode, message, course, payment, null, null);
+        }
     }
 }

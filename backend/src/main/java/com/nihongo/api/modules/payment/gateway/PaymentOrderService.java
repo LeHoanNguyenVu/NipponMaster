@@ -12,6 +12,7 @@ import com.nihongo.api.modules.payment.wallet.WalletService;
 import com.nihongo.api.modules.social.common.SocialEventBroadcaster;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,7 +45,7 @@ public class PaymentOrderService {
     private final VnPayGatewayService vnPayGatewayService;
     private final ObjectMapper objectMapper;
     private final Optional<SocialEventBroadcaster> eventBroadcaster;
-    private final List<DirectOrderSettlementHandler> settlementHandlers;
+    private final ObjectProvider<DirectOrderSettlementHandler> settlementHandlers;
 
     /**
      * Extension hook cho Phase 2 (COURSE_DIRECT, SUBSCRIPTION_DIRECT) xử lý sau khi cổng thanh toán xác nhận PAID.
@@ -274,7 +275,7 @@ public class PaymentOrderService {
             return;
         }
 
-        for (DirectOrderSettlementHandler handler : settlementHandlers) {
+        for (DirectOrderSettlementHandler handler : settlementHandlers.orderedStream().toList()) {
             if (handler.supports(order.orderType())) {
                 handler.settlePaidOrder(order);
                 return;

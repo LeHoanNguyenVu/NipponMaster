@@ -131,40 +131,47 @@ public class SubscriptionService {
                 .build();
     }
 
-    /**
-     * Tạo subscription sau thanh toán thành công (mock mode).
-     * Trong production, method này sẽ được gọi từ Stripe webhook.
-     */
+    @Transactional(readOnly = true)
+    public void assertCanPurchasePlan(Long userId, SubscriptionPlan plan) {
+        if (!Boolean.TRUE.equals(plan.getIsActive())) {
+            throw new BusinessException("Gói học này hiện không khả dụng");
+        }
+        if (plan.getPlanType() == SubscriptionPlan.PlanType.SINGLE_LEVEL) {
+            if (subscriptionRepository.hasActiveFullBundle(userId)
+                    || subscriptionRepository.hasActiveLevelSubscription(userId, plan.getJlptLevel())) {
+                throw new BusinessException("Bạn đã sở hữu gói " + plan.getJlptLevel().name() + " rồi!");
+            }
+        } else if (subscriptionRepository.hasActiveFullBundle(userId)) {
+            throw new BusinessException("Bạn đã sở hữu gói Trọn bộ rồi!");
+        }
+    }
+
     @Transactional
     public SubscriptionResponse createSubscription(Long userId, Long planId) {
+        return createSubscription(
+                userId,
+                planId,
+                "MOCK",
+                "MOCK-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase()
+        );
+    }
+
+    @Transactional
+    public SubscriptionResponse createSubscription(Long userId, Long planId, String paymentProvider, String paymentId) {
         SubscriptionPlan plan = planRepository.findById(planId)
                 .orElseThrow(() -> new ResourceNotFoundException("Gói học", planId));
 
-        if (!plan.getIsActive()) {
-            throw new BusinessException("Gói học này hiện không khả dụng");
-        }
-
-        // Kiểm tra xem user đã mua gói này chưa (active)
-        if (plan.getPlanType() == SubscriptionPlan.PlanType.SINGLE_LEVEL) {
-            boolean alreadyOwned = subscriptionRepository
-                    .hasActiveLevelSubscription(userId, plan.getJlptLevel());
-            if (alreadyOwned) {
-                throw new BusinessException("Bạn đã sở hữu gói " + plan.getJlptLevel().name() + " rồi!");
-            }
-        } else {
-            boolean alreadyOwned = subscriptionRepository.hasActiveFullBundle(userId);
-            if (alreadyOwned) {
-                throw new BusinessException("Bạn đã sở hữu gói Trọn bộ rồi!");
-            }
-        }
+        assertCanPurchasePlan(userId, plan);
 
         LocalDateTime now = LocalDateTime.now();
         Subscription subscription = Subscription.builder()
                 .userId(userId)
                 .plan(plan)
                 .status(Subscription.SubscriptionStatus.ACTIVE)
-                .paymentProvider("MOCK")
-                .paymentId("MOCK-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase())
+                .paymentProvider(paymentProvider != null && !paymentProvider.isBlank() ? paymentProvider : "WALLET")
+                .paymentId(paymentId != null && !paymentId.isBlank()
+                        ? paymentId
+                        : "WALLET-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase())
                 .amount(plan.getPrice())
                 .currency(plan.getCurrency())
                 .startDate(now)
@@ -172,8 +179,8 @@ public class SubscriptionService {
                 .build();
 
         Subscription saved = subscriptionRepository.save(subscription);
-        log.info("Tạo subscription thành công cho user {} — gói: {} ({})",
-                userId, plan.getName(), plan.getJlptLevel());
+        log.info("Tạo subscription thành công cho user {} — gói: {} ({}) qua {}",
+                userId, plan.getName(), plan.getJlptLevel(), saved.getPaymentProvider());
 
         return SubscriptionResponse.from(saved);
     }

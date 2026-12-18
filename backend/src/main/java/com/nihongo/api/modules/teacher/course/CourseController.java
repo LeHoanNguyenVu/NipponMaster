@@ -1,7 +1,9 @@
 package com.nihongo.api.modules.teacher.course;
 
 import com.nihongo.api.common.dto.ApiResponse;
+import com.nihongo.api.modules.payment.service.PaymentSettlementService;
 import com.nihongo.api.modules.teacher.course.CourseDtos.*;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -19,6 +21,7 @@ import java.util.Map;
 public class CourseController {
 
     private final CourseService courseService;
+    private final PaymentSettlementService settlementService;
 
     // ==================== STUDENT & SHARED COURSE ENDPOINTS ====================
 
@@ -67,10 +70,15 @@ public class CourseController {
     public ResponseEntity<ApiResponse<CheckoutCourseResponse>> checkoutCourse(
             Authentication auth,
             @PathVariable Long classroomId,
-            @RequestBody(required = false) CheckoutCourseRequest req
+            @RequestBody(required = false) CheckoutCourseRequest req,
+            HttpServletRequest httpRequest
     ) {
         Long userId = (Long) auth.getPrincipal();
-        CheckoutCourseResponse result = courseService.checkoutAndEnroll(classroomId, userId, isAdmin(auth), req);
+        String forwarded = httpRequest.getHeader("X-Forwarded-For");
+        String ip = (forwarded != null && !forwarded.isBlank())
+                ? forwarded.split(",")[0].trim()
+                : httpRequest.getRemoteAddr();
+        CheckoutCourseResponse result = settlementService.checkoutCourse(classroomId, userId, isAdmin(auth), req, ip);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(result.message(), result));
     }
 

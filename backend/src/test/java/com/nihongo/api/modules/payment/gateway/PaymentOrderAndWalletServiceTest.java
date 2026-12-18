@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
@@ -28,6 +29,9 @@ class PaymentOrderAndWalletServiceTest {
 
     @Mock
     private WalletRepository walletRepository;
+
+    @Mock
+    private ObjectProvider<PaymentOrderService.DirectOrderSettlementHandler> settlementHandlers;
 
     private VnPayConfig config;
     private VnPayGatewayService gatewayService;
@@ -54,7 +58,7 @@ class PaymentOrderAndWalletServiceTest {
                 gatewayService,
                 new ObjectMapper(),
                 Optional.empty(),
-                List.of()
+                settlementHandlers
         );
     }
 
