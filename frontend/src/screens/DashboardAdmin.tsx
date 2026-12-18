@@ -1,11 +1,12 @@
 import { Component, type ErrorInfo, type ReactNode, useState, useRef, useEffect } from 'react';
 import { 
   Users, BookOpen, ShieldCheck, Activity, LayoutDashboard, 
-  CreditCard, Building2, MailCheck, TrendingUp, 
+  CreditCard, Building2, MailCheck, TrendingUp, Wallet,
   CheckCircle2, Clock, Zap, Cpu, Server, Database, Lock, RefreshCw, Bot, Newspaper
 } from 'lucide-react';
 import UserManagementConsole from './admin/UserManagementConsole';
 import SubscriptionPlanConsole from './admin/SubscriptionPlanConsole';
+import PaymentManagementConsole from './admin/PaymentManagementConsole';
 import EnterpriseManagementConsole from './admin/EnterpriseManagementConsole';
 import AntiCheatConsole from './admin/AntiCheatConsole';
 import RetentionCampaignConsole from './admin/RetentionCampaignConsole';
@@ -49,9 +50,9 @@ class TabErrorBoundary extends Component<{ resetKey: string; children: ReactNode
   }
 }
 
-type AdminTabId = 'overview' | 'users' | 'subscriptions' | 'enterprise' | 'security' | 'retention' | 'ai' | 'reading' | 'social';
+type AdminTabId = 'overview' | 'users' | 'subscriptions' | 'payments' | 'enterprise' | 'security' | 'retention' | 'ai' | 'reading' | 'social';
 const ADMIN_TABS: ReadonlySet<string> = new Set<AdminTabId>([
-  'overview', 'users', 'subscriptions', 'enterprise', 'security', 'retention', 'ai', 'reading', 'social',
+  'overview', 'users', 'subscriptions', 'payments', 'enterprise', 'security', 'retention', 'ai', 'reading', 'social',
 ]);
 
 function parseAdminTabFromHash(hash: string): AdminTabId {
@@ -183,7 +184,8 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
           {[
             { id: 'overview', label: '📊 Tổng Quan Điều Hành', icon: LayoutDashboard },
             { id: 'users', label: '👑 Quản Lý Người Dùng', icon: Users },
-            { id: 'subscriptions', label: '💳 Gói VIP & Thanh Toán', icon: CreditCard },
+            { id: 'subscriptions', label: '💳 Gói VIP & Bảng Giá', icon: CreditCard },
+            { id: 'payments', label: '🏦 Tài chính & Thanh toán', icon: Wallet },
             { id: 'enterprise', label: '🏫 Trường Học & Doanh Nghiệp B2B', icon: Building2 },
             { id: 'security', label: '🛡️ An Ninh & Anti-Cheat', icon: ShieldCheck },
             { id: 'retention', label: '📩 Tự Động Hóa Retention', icon: MailCheck },
@@ -522,6 +524,13 @@ export default function DashboardAdmin({ username }: DashboardAdminProps) {
       {activeTab === 'subscriptions' && (
         <div className="animate-fade-in">
           <SubscriptionPlanConsole />
+        </div>
+      )}
+
+      {/* TAB 3B: ADMIN TREASURY, AUTO-SPLIT & PAYOUTS */}
+      {activeTab === 'payments' && (
+        <div className="animate-fade-in">
+          <PaymentManagementConsole />
         </div>
       )}
 

@@ -89,6 +89,42 @@ export interface TeacherWalletDashboard {
   payouts: PayoutRequest[];
 }
 
+export interface AdminPaymentOverview {
+  platformWalletBalanceVnd: number;
+  subscriptionRevenueVnd: number;
+  subscriptionOrdersCount: number;
+  courseCommissionVnd: number;
+  courseGrossVolumeVnd: number;
+  courseOrdersCount: number;
+  totalTeacherEarnedVnd: number;
+  totalTopUpVnd: number;
+  totalWithdrawnVnd: number;
+  pendingPayoutCount: number;
+  pendingPayoutVnd: number;
+  platformCommissionRate: number;
+  minTopupVnd: number;
+  maxTopupVnd: number;
+  minPayoutVnd: number;
+}
+
+export interface AdminLedgerItem {
+  id: number;
+  walletId: number;
+  ownerType: string;
+  userId?: number | null;
+  userName: string;
+  userEmail: string;
+  userRole: string;
+  txType: string;
+  direction: 'CREDIT' | 'DEBIT';
+  amountVnd: number;
+  balanceAfterVnd: number;
+  referenceType?: string | null;
+  referenceId?: number | null;
+  description: string;
+  createdAt: string;
+}
+
 function unwrap<T>(res: any): T {
   if (res && typeof res === 'object' && 'data' in res) {
     return res.data as T;
@@ -158,5 +194,62 @@ export const paymentApi = {
     const created = unwrap<PayoutRequest>(res);
     notifyWalletChanged();
     return created;
+  },
+
+  // --- Admin Treasury, Payouts & Commission ---
+  async getAdminOverview(): Promise<AdminPaymentOverview> {
+    const res = await axiosClient.get('/admin/payments/overview');
+    return unwrap<AdminPaymentOverview>(res);
+  },
+
+  async getAdminPayouts(status = 'ALL'): Promise<PayoutRequest[]> {
+    const res = await axiosClient.get('/admin/payments/payouts', { params: { status } });
+    return unwrap<PayoutRequest[]>(res) ?? [];
+  },
+
+  async approveAdminPayout(payoutId: number, transferRef?: string, adminNote?: string): Promise<PayoutRequest> {
+    const res = await axiosClient.post(`/admin/payments/payouts/${payoutId}/approve`, { transferRef, adminNote });
+    return unwrap<PayoutRequest>(res);
+  },
+
+  async rejectAdminPayout(payoutId: number, adminNote: string): Promise<PayoutRequest> {
+    const res = await axiosClient.post(`/admin/payments/payouts/${payoutId}/reject`, { adminNote });
+    return unwrap<PayoutRequest>(res);
+  },
+
+  async updateAdminSettings(payload: {
+    platformCommissionRate: number;
+    minTopupVnd: number;
+    maxTopupVnd: number;
+    minPayoutVnd: number;
+  }): Promise<AdminPaymentOverview> {
+    const res = await axiosClient.put('/admin/payments/settings', payload);
+    return unwrap<AdminPaymentOverview>(res);
+  },
+
+  async getAdminTransactions(params?: { txType?: string; q?: string; limit?: number }): Promise<AdminLedgerItem[]> {
+    const res = await axiosClient.get('/admin/payments/transactions', { params });
+    return unwrap<AdminLedgerItem[]>(res) ?? [];
+  },
+
+  async downloadAdminTransactionsCsv(txType = 'ALL', q = ''): Promise<void> {
+    const res = await axiosClient.get('/admin/payments/transactions/export', {
+      params: { txType, q: q || undefined },
+      responseType: 'blob',
+    });
+    const blob = res instanceof Blob ? res : new Blob([res as any], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'nipponmaster_ledger.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
+
+  async adminSandboxCredit(targetEmail: string, amountVnd: number, reason: string): Promise<any> {
+    const res = await axiosClient.post('/admin/payments/sandbox-credit', { targetEmail, amountVnd, reason });
+    return unwrap<any>(res);
   },
 };
