@@ -9,6 +9,7 @@ import {
 import ExamBuilderStudio from './ExamBuilderStudio';
 import ContentCmsStudio from './teacher/ContentCmsStudio';
 import TeacherGradebookConsole from './teacher/TeacherGradebookConsole';
+import TeacherWalletConsole from './teacher/TeacherWalletConsole';
 import MiniCalendarWidget from '../components/calendar/MiniCalendarWidget';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
@@ -24,7 +25,7 @@ interface DashboardTeacherProps {
 
 export default function DashboardTeacher({ username }: DashboardTeacherProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'classes' | 'studio' | 'exams' | 'gradebook'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'classes' | 'studio' | 'exams' | 'gradebook' | 'wallet'>('overview');
   const [showExamStudio, setShowExamStudio] = useState(false);
   const [editingExam, setEditingExam] = useState<any>(null);
 
@@ -185,6 +186,7 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
             { id: 'studio', label: 'Studio Bài Học (CMS)', icon: Sparkles },
             { id: 'exams', label: 'Soạn Đề Thi JLPT', icon: FileText },
             { id: 'gradebook', label: 'Bảng Điểm & Analytics', icon: GraduationCap },
+            { id: 'wallet', label: 'Ví & Doanh thu', icon: Wallet },
           ].map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -670,6 +672,13 @@ export default function DashboardTeacher({ username }: DashboardTeacherProps) {
       {activeTab === 'gradebook' && (
         <div className="gsap-fade-tab">
           <TeacherGradebookConsole />
+        </div>
+      )}
+
+      {/* TAB 6: TEACHER REVENUE WALLET & PAYOUTS */}
+      {activeTab === 'wallet' && (
+        <div className="gsap-fade-tab">
+          <TeacherWalletConsole />
         </div>
       )}
 

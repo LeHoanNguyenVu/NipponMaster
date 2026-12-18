@@ -15,6 +15,7 @@ import { subscribeSocialEvents } from '../../utils/socialRealtime';
 import { useAuthStore } from '../../store/useAuthStore';
 import type { ScreenType } from '../../App';
 import TopUpModal from './TopUpModal';
+import TeacherWalletConsole from '../teacher/TeacherWalletConsole';
 
 interface WalletScreenProps {
   onNavigate?: (screen: ScreenType) => void;
@@ -36,6 +37,20 @@ const TX_TYPE_LABELS: Record<string, string> = {
 export default function WalletScreen({ onNavigate }: WalletScreenProps) {
   const { user } = useAuthStore();
   const isTeacher = (user?.role || '').toLowerCase() === 'teacher';
+
+  if (isTeacher) {
+    return (
+      <div className="max-w-6xl mx-auto px-4 md:px-8 py-6 pb-20">
+        <TeacherWalletConsole />
+      </div>
+    );
+  }
+
+  return <StudentWalletView onNavigate={onNavigate} />;
+}
+
+function StudentWalletView({ onNavigate }: WalletScreenProps) {
+  const isTeacher = false;
 
   const [wallet, setWallet] = useState<WalletSummary | null>(null);
   const [loading, setLoading] = useState(true);

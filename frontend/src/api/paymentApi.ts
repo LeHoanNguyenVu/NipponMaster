@@ -1,4 +1,5 @@
 import axiosClient from './axiosClient';
+import type { TeacherRevenueSummary } from './courseApi';
 
 export type PaymentMethodOption = 'WALLET' | 'VNPAY_SANDBOX' | 'DEV_SIMULATOR';
 
@@ -51,6 +52,43 @@ export interface PaymentOrder {
   paymentUrl?: string | null;
 }
 
+export interface BankAccount {
+  id: number;
+  teacherId: number;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolderName: string;
+  branchName?: string | null;
+  updatedAt?: string | null;
+}
+
+export interface PayoutRequest {
+  id: number;
+  teacherId: number;
+  teacherName: string;
+  teacherEmail?: string | null;
+  amountVnd: number;
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountHolderName: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  teacherNote?: string | null;
+  adminNote?: string | null;
+  transferRef?: string | null;
+  reviewedBy?: number | null;
+  reviewedAt?: string | null;
+  createdAt: string;
+}
+
+export interface TeacherWalletDashboard {
+  wallet: WalletSummary;
+  bankAccount: BankAccount | null;
+  revenueSummary: TeacherRevenueSummary;
+  payouts: PayoutRequest[];
+}
+
 function unwrap<T>(res: any): T {
   if (res && typeof res === 'object' && 'data' in res) {
     return res.data as T;
@@ -96,5 +134,29 @@ export const paymentApi = {
       notifyWalletChanged();
     }
     return data;
+  },
+
+  // --- Teacher Revenue Wallet & Payouts ---
+  async getTeacherWallet(): Promise<TeacherWalletDashboard> {
+    const res = await axiosClient.get('/teacher/wallet');
+    return unwrap<TeacherWalletDashboard>(res);
+  },
+
+  async saveTeacherBankAccount(payload: {
+    bankCode: string;
+    bankName: string;
+    accountNumber: string;
+    accountHolderName: string;
+    branchName?: string;
+  }): Promise<BankAccount> {
+    const res = await axiosClient.put('/teacher/wallet/bank-account', payload);
+    return unwrap<BankAccount>(res);
+  },
+
+  async createTeacherPayout(amountVnd: number, teacherNote?: string): Promise<PayoutRequest> {
+    const res = await axiosClient.post('/teacher/wallet/payouts', { amountVnd, teacherNote });
+    const created = unwrap<PayoutRequest>(res);
+    notifyWalletChanged();
+    return created;
   },
 };
