@@ -158,6 +158,8 @@ export interface CheckoutCourseResponse {
   message: string;
   course: CourseCard;
   payment?: CoursePaymentRecord | null;
+  paymentUrl?: string | null;
+  txnRef?: string | null;
 }
 
 export interface UpsertSectionPayload {

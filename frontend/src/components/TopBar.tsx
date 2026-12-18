@@ -3,11 +3,12 @@ import {
   Bell, Menu, LogOut, Check, 
   Palette, Shield, Key, CreditCard, Camera, Upload,
   X, CheckCircle, AlertCircle, Laptop,
-  Lock, Settings, User
+  Lock, Settings, User, Wallet
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import SettingsModal from './SettingsModal';
 import { useAuthStore, resolveUserAvatar } from '../store/useAuthStore';
+import { formatVnd, paymentApi } from '../api/paymentApi';
 import { useThemeStore, THEME_CATALOG } from '../store/useThemeStore';
 import { useNotificationStore, type NotificationItem } from '../store/useNotificationStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -81,6 +82,7 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
   const [settingsDefaultTab, setSettingsDefaultTab] = useState<'language' | 'theme' | 'account'>('language');
 
   const [imgError, setImgError] = useState<boolean>(false);
+  const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Avatar Modal State
@@ -103,6 +105,8 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
     const unsubscribe = subscribeSocialEvents((evt) => {
       if (evt.type === 'NOTIFICATION') {
         syncRemoteNotifications();
+      } else if (evt.type === 'WALLET_UPDATED') {
+        paymentApi.getMyWallet().then((w) => setWalletBalance(w.balanceVnd)).catch(() => {});
       }
     });
     const timer = window.setInterval(() => {
@@ -162,6 +166,30 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
   useEffect(() => {
     setImgError(false);
   }, [userAvatar, user?.id]);
+
+  // Đồng bộ số dư Ví nhanh trên TopBar cho Student & Teacher
+  useEffect(() => {
+    const r = (user?.role || '').toLowerCase();
+    if (!user?.id || r === 'admin' || r === 'system') {
+      setWalletBalance(null);
+      return;
+    }
+    let active = true;
+    const loadBalance = () => {
+      paymentApi
+        .getMyWallet()
+        .then((w) => {
+          if (active) setWalletBalance(w.balanceVnd);
+        })
+        .catch(() => {});
+    };
+    loadBalance();
+    window.addEventListener('nippon:wallet-updated', loadBalance);
+    return () => {
+      active = false;
+      window.removeEventListener('nippon:wallet-updated', loadBalance);
+    };
+  }, [user?.id, user?.role]);
 
   const role = (user?.role || '').toLowerCase();
   const isAdmin = role === 'admin' || role === 'system';
@@ -315,8 +343,22 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
           </div>
         </div>
 
-        {/* Right Area: Status Badge, Notifications, User Avatar */}
+        {/* Right Area: Wallet Pill, Status Badge, Notifications, User Avatar */}
         <div className="flex items-center gap-2.5 sm:gap-3">
+          {/* 0. Quick Wallet Balance Pill (Student & Teacher) */}
+          {!isAdmin && walletBalance !== null && (
+            <button
+              type="button"
+              onClick={() => (onNavigate ? onNavigate('wallet') : (window.location.hash = '#/wallet'))}
+              title="Mở Ví & Nạp tiền"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold font-mono border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-all cursor-pointer shadow-flat"
+              style={{ borderRadius: '2px' }}
+            >
+              <Wallet size={14} />
+              <span>{formatVnd(walletBalance)}</span>
+            </button>
+          )}
+
           {/* 1. JLPT Level Badge (Clean static badge, non-clickable) */}
           <div 
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold font-serif border select-none transition-all shadow-flat ${getLevelBadgeColor(currentLevel)}`}
@@ -557,21 +599,27 @@ export default function TopBar({ onToggleSidebar, onNavigate }: TopBarProps) {
                     <span>{t('topbar:menu.changePassword')}</span>
                   </button>
 
-                  {/* Option 3: Nạp Tiền & Ví Coins */}
+                  {/* Option 3: Ví & Nạp tiền */}
                   <button
                     onClick={() => {
                       setActiveDropdown(null);
-                      setActiveModal('deposit');
+                      if (isAdmin) {
+                        window.location.hash = '#/dashboard/payments';
+                      } else if (onNavigate) {
+                        onNavigate('wallet');
+                      } else {
+                        window.location.hash = '#/wallet';
+                      }
                     }}
                     className="w-full p-2.5 hover:bg-surface-container-low text-xs font-semibold text-on-surface flex items-center justify-between transition-colors cursor-pointer"
                     style={{ borderRadius: '2px' }}
                   >
                     <div className="flex items-center gap-2.5">
                       <CreditCard size={15} className="text-emerald-600" />
-                      <span>{t('topbar:menu.wallet')}</span>
+                      <span>{isAdmin ? 'Tài chính & Thanh toán' : 'Ví & Nạp tiền'}</span>
                     </div>
                     <span className="text-[10px] font-bold px-1.5 py-0.2 border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-mono">
-                      Coins
+                      {!isAdmin && walletBalance !== null ? formatVnd(walletBalance) : 'VND'}
                     </span>
                   </button>
                 </div>

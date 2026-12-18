@@ -3,7 +3,8 @@ export type SocialRealtimeEventType =
   | 'CHAT_DM'
   | 'CHAT_ROOM'
   | 'NOTIFICATION'
-  | 'FRIEND_UPDATE';
+  | 'FRIEND_UPDATE'
+  | 'WALLET_UPDATED';
 
 export interface SocialRealtimeEvent {
   type: SocialRealtimeEventType;

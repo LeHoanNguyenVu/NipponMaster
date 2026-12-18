@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Crown, Check, Sparkles, Shield, Zap, Star, ArrowRight, BadgeCheck, Lock } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Crown, Check, Sparkles, Shield, Zap, Star, ArrowRight, BadgeCheck, Lock, Wallet, Landmark } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { subscriptionApi, type SubscriptionPlan, type UserSubscription } from '../api/subscriptionApi';
+import { formatVnd, notifyWalletChanged, paymentApi, type PaymentMethodOption, type WalletSummary } from '../api/paymentApi';
 import { useAuthStore } from '../store/useAuthStore';
 import { useTranslation } from 'react-i18next';
 import gsap from 'gsap';
@@ -37,8 +39,18 @@ export default function Pricing() {
   const [loading, setLoading] = useState(true);
   const [purchasing, setPurchasing] = useState<number | null>(null);
   const [confirmPlan, setConfirmPlan] = useState<SubscriptionPlan | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodOption>('WALLET');
+  const [walletInfo, setWalletInfo] = useState<WalletSummary | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [successPlanId, setSuccessPlanId] = useState<number | null>(null);
   const { user, fetchMe } = useAuthStore();
+
+  useEffect(() => {
+    if (!confirmPlan || !user) return;
+    setCheckoutError(null);
+    setPaymentMethod('WALLET');
+    paymentApi.getMyWallet().then(setWalletInfo).catch(() => {});
+  }, [confirmPlan, user]);
 
   useEffect(() => {
     const load = async () => {
@@ -114,17 +126,28 @@ export default function Pricing() {
       return;
     }
     setPurchasing(planId);
+    setCheckoutError(null);
     try {
-      await subscriptionApi.createCheckout(planId);
+      const result = await subscriptionApi.createCheckout(planId, paymentMethod);
+      if (result?.mode === 'REDIRECT' && result?.paymentUrl) {
+        if (String(result.paymentUrl).startsWith('http') && !String(result.paymentUrl).includes('#/payment-result')) {
+          window.location.href = result.paymentUrl;
+          return;
+        }
+        window.location.hash = `#/payment-result?txnRef=${encodeURIComponent(result.txnRef || '')}&mode=simulator`;
+        setConfirmPlan(null);
+        return;
+      }
+      notifyWalletChanged();
       setSuccessPlanId(planId);
-      // Refresh data
+      setConfirmPlan(null);
       const [subData] = await Promise.all([
         subscriptionApi.getMySubscriptions(),
         fetchMe(),
       ]);
       setMySubscriptions(subData);
     } catch (err: any) {
-      alert(err?.message || (i18n.language === 'en' ? 'Payment error. Please try again.' : 'Lỗi thanh toán. Vui lòng thử lại.'));
+      setCheckoutError(err?.message || (i18n.language === 'en' ? 'Payment error. Please try again.' : 'Lỗi thanh toán. Vui lòng thử lại.'));
     } finally {
       setPurchasing(null);
     }
@@ -461,14 +484,14 @@ export default function Pricing() {
         ))}
       </div>
 
-      {/* Checkout Confirmation Modal */}
-      {confirmPlan && (
+      {/* Checkout Confirmation Modal (Wallet or VNPay Sandbox) */}
+      {confirmPlan && createPortal(
         <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 overflow-y-auto"
           onClick={() => purchasing === null && setConfirmPlan(null)}
         >
           <div
-            className="bg-surface-container-lowest border border-outline-variant/60 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4"
+            className="bg-surface-container-lowest border border-outline-variant/60 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 my-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3">
@@ -477,9 +500,9 @@ export default function Pricing() {
               </div>
               <div>
                 <h3 className="text-lg font-extrabold text-on-surface">
-                  {i18n.language === 'en' ? 'Confirm Subscription' : 'Xác nhận đăng ký gói học'}
+                  {i18n.language === 'en' ? 'Confirm Subscription' : 'Xác nhận đăng ký gói học JLPT'}
                 </h3>
-                <p className="text-xs text-on-surface-variant">{confirmPlan.name}</p>
+                <p className="text-xs text-on-surface-variant">{confirmPlan.name} (Gói hệ thống • 100% NipponMaster)</p>
               </div>
             </div>
 
@@ -498,6 +521,99 @@ export default function Pricing() {
               </div>
             </div>
 
+            <div className="space-y-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-on-surface-variant">
+                Phương thức thanh toán
+              </label>
+
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+                  paymentMethod === 'WALLET' ? 'border-primary bg-primary/5' : 'border-outline-variant/60 bg-surface'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="planPayMethod"
+                  checked={paymentMethod === 'WALLET'}
+                  onChange={() => setPaymentMethod('WALLET')}
+                  className="mt-1 accent-primary"
+                />
+                <div className="flex-1 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-on-surface flex items-center gap-1.5">
+                      <Wallet size={14} className="text-emerald-600" /> Số dư Ví NipponMaster
+                    </span>
+                    <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                      {walletInfo ? formatVnd(walletInfo.balanceVnd) : '...'}
+                    </span>
+                  </div>
+                  {walletInfo && walletInfo.balanceVnd < confirmPlan.price && (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-error font-semibold">
+                      <span>Số dư chưa đủ (thiếu {formatVnd(confirmPlan.price - walletInfo.balanceVnd)})</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmPlan(null);
+                          window.location.hash = '#/wallet';
+                        }}
+                        className="underline text-primary font-bold cursor-pointer"
+                      >
+                        Nạp tiền ngay →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </label>
+
+              {(walletInfo?.vnpayConfigured ?? true) && (
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+                    paymentMethod === 'VNPAY_SANDBOX' ? 'border-primary bg-primary/5' : 'border-outline-variant/60 bg-surface'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="planPayMethod"
+                    checked={paymentMethod === 'VNPAY_SANDBOX'}
+                    onChange={() => setPaymentMethod('VNPAY_SANDBOX')}
+                    className="mt-1 accent-primary"
+                  />
+                  <div className="text-xs">
+                    <span className="font-extrabold text-on-surface flex items-center gap-1.5">
+                      <Landmark size={14} className="text-sky-600" /> VNPay Sandbox (Ngân hàng NCB)
+                    </span>
+                    <p className="text-[11px] text-on-surface-variant mt-0.5">Thanh toán trực tiếp bằng thẻ test NCB (OTP 123456).</p>
+                  </div>
+                </label>
+              )}
+
+              {walletInfo?.sandboxSimulatorEnabled && (
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+                    paymentMethod === 'DEV_SIMULATOR' ? 'border-primary bg-primary/5' : 'border-outline-variant/60 bg-surface'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="planPayMethod"
+                    checked={paymentMethod === 'DEV_SIMULATOR'}
+                    onChange={() => setPaymentMethod('DEV_SIMULATOR')}
+                    className="mt-1 accent-primary"
+                  />
+                  <div className="text-xs">
+                    <span className="font-extrabold text-on-surface">Giả lập NCB nội bộ (Dev Simulator)</span>
+                    <p className="text-[11px] text-on-surface-variant mt-0.5">Xác thực OTP 123456 trực tiếp trên ứng dụng.</p>
+                  </div>
+                </label>
+              )}
+            </div>
+
+            {checkoutError && (
+              <div className="p-3 rounded-xl bg-error-container/30 border border-error/40 text-xs font-semibold text-error">
+                {checkoutError}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
@@ -509,21 +625,20 @@ export default function Pricing() {
               </button>
               <button
                 type="button"
-                disabled={purchasing !== null}
-                onClick={async () => {
-                  const targetId = confirmPlan.id;
-                  await handlePurchase(targetId);
-                  setConfirmPlan(null);
-                }}
+                disabled={purchasing !== null || (paymentMethod === 'WALLET' && !!walletInfo && walletInfo.balanceVnd < confirmPlan.price)}
+                onClick={() => handlePurchase(confirmPlan.id)}
                 className="px-5 py-2.5 rounded-xl bg-primary text-on-primary text-sm font-bold hover:opacity-95 cursor-pointer disabled:opacity-50"
               >
                 {purchasing === confirmPlan.id
                   ? (i18n.language === 'en' ? 'Processing...' : 'Đang xử lý...')
-                  : (i18n.language === 'en' ? 'Confirm Payment' : 'Xác nhận thanh toán')}
+                  : paymentMethod === 'WALLET'
+                    ? `Thanh toán Ví (${formatVnd(confirmPlan.price)})`
+                    : `Qua cổng Sandbox (${formatVnd(confirmPlan.price)})`}
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* My Subscriptions History */}

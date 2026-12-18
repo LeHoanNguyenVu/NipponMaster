@@ -16,6 +16,8 @@ import ReadingScreen from './screens/reading/ReadingScreen';
 import Translation from './screens/Translation';
 import OnboardingScreen from './screens/OnboardingScreen';
 import Pricing from './screens/Pricing';
+import WalletScreen from './screens/payment/WalletScreen';
+import PaymentResultScreen from './screens/payment/PaymentResultScreen';
 import BeginnerCourseHub from './screens/BeginnerCourseHub';
 import CoursesScreen from './screens/courses/CoursesScreen';
 import MeetScreen, { parseMeetRoomCodeFromHash } from './screens/meet/MeetScreen';
@@ -27,10 +29,10 @@ import { useAuthStore } from './store/useAuthStore';
 import { isBeginnerGraduated } from './utils/beginnerProgressManager';
 import gsap from 'gsap';
 
-export type ScreenType = 'dashboard' | 'social' | 'courses' | 'meet' | 'kanji' | 'grammar' | 'reading' | 'exams' | 'translation' | 'sensei' | 'pricing' | 'beginner';
+export type ScreenType = 'dashboard' | 'social' | 'courses' | 'meet' | 'kanji' | 'grammar' | 'reading' | 'exams' | 'translation' | 'sensei' | 'pricing' | 'wallet' | 'payment-result' | 'beginner';
 
 const VALID_SCREENS: ReadonlySet<string> = new Set<ScreenType>([
-  'dashboard', 'social', 'courses', 'meet', 'kanji', 'grammar', 'reading', 'exams', 'translation', 'sensei', 'pricing', 'beginner',
+  'dashboard', 'social', 'courses', 'meet', 'kanji', 'grammar', 'reading', 'exams', 'translation', 'sensei', 'pricing', 'wallet', 'payment-result', 'beginner',
 ]);
 
 function parseScreenFromHash(hash: string): ScreenType | null {
@@ -405,6 +407,8 @@ function AppContent() {
             />
           )}
           {currentScreen === 'pricing' && <Pricing />}
+          {currentScreen === 'wallet' && <WalletScreen onNavigate={navigateTo} />}
+          {currentScreen === 'payment-result' && <PaymentResultScreen onNavigate={navigateTo} />}
           {!isAdmin && currentScreen === 'beginner' && <BeginnerCourseHub />}
 
         </main>

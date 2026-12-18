@@ -52,8 +52,8 @@ export const subscriptionApi = {
     return res.data ?? res;
   },
 
-  createCheckout: async (planId: number): Promise<any> => {
-    const res = await axiosClient.post<any, any>('/payments/checkout', { planId });
+  createCheckout: async (planId: number, paymentMethod = 'WALLET'): Promise<any> => {
+    const res = await axiosClient.post<any, any>('/payments/checkout', { planId, paymentMethod });
     return res.data ?? res;
   },
 };

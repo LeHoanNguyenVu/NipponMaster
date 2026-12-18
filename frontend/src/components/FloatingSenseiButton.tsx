@@ -20,6 +20,8 @@ const SCREEN_CONTEXT_LABELS_VI: Record<ScreenType, string> = {
   exams: 'Luyện Đề thi JLPT',
   translation: 'Dịch thuật & Phân tích cú pháp',
   pricing: 'Thông tin gói học Nippon Master',
+  wallet: 'Ví & Lịch sử thanh toán NipponMaster',
+  'payment-result': 'Kết quả giao dịch thanh toán',
   sensei: 'Trợ lý Sensei AI',
 };
 
@@ -35,6 +37,8 @@ const SCREEN_CONTEXT_LABELS_EN: Record<ScreenType, string> = {
   exams: 'JLPT Mock Exams',
   translation: 'Translation & Syntax Breakdown',
   pricing: 'Nippon Master Membership Plans',
+  wallet: 'Wallet & Billing History',
+  'payment-result': 'Payment Transaction Receipt',
   sensei: 'Sensei AI Assistant',
 };
 

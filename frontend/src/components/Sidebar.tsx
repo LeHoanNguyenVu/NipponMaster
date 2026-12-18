@@ -11,6 +11,7 @@ import {
   Target,
   BookType,
   CreditCard,
+  Wallet,
   X,
   GraduationCap,
   Lock,
@@ -78,16 +79,17 @@ export default function Sidebar({ currentScreen, onNavigate, isOpen, onClose }: 
     { id: 'exams', icon: Target },
     { id: 'translation', icon: BookType },
     { id: 'sensei', icon: Bot },
+    { id: 'wallet', icon: Wallet },
     { id: 'pricing', icon: CreditCard },
   ];
 
   const isTeacher = role === 'teacher';
   const navItems = isAdmin
-    ? allNavItems.filter((item) => !['social', 'beginner', 'kanji', 'grammar', 'exams'].includes(item.id))
+    ? allNavItems.filter((item) => !['social', 'beginner', 'kanji', 'grammar', 'exams', 'wallet'].includes(item.id))
     : isTeacher
-      ? allNavItems.filter((item) => ['dashboard', 'social', 'courses', 'meet', 'reading', 'translation', 'sensei'].includes(item.id))
+      ? allNavItems.filter((item) => ['dashboard', 'social', 'courses', 'meet', 'wallet', 'reading', 'translation', 'sensei'].includes(item.id))
       : isStarter
-        ? allNavItems.filter((item) => ['dashboard', 'courses', 'meet', 'beginner', 'translation', 'sensei', 'pricing'].includes(item.id))
+        ? allNavItems.filter((item) => ['dashboard', 'courses', 'meet', 'beginner', 'translation', 'sensei', 'wallet', 'pricing'].includes(item.id))
         : allNavItems.filter((item) => item.id !== 'social');
 
   // GSAP animation for active item transitions

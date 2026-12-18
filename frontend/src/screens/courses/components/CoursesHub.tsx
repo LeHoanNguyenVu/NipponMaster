@@ -16,6 +16,13 @@ import {
   X,
 } from 'lucide-react';
 import { courseApi, type CourseCard, type UpsertCoursePayload } from '../../../api/courseApi';
+import {
+  formatVnd,
+  notifyWalletChanged,
+  paymentApi,
+  type PaymentMethodOption,
+  type WalletSummary,
+} from '../../../api/paymentApi';
 import { useAuthStore } from '../../../store/useAuthStore';
 
 export function formatCoursePrice(priceVnd?: number | null): string {
@@ -105,10 +112,18 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [joiningCode, setJoiningCode] = useState(false);
 
-  // Paid course checkout modal (15% platform fee / 85% teacher net)
+  // Paid course checkout modal (Wallet or VNPay Sandbox — auto 85% Teacher / 15% Platform)
   const [checkoutTarget, setCheckoutTarget] = useState<CourseCard | null>(null);
   const [checkoutJoinCode, setCheckoutJoinCode] = useState('');
+  const [checkoutMethod, setCheckoutMethod] = useState<PaymentMethodOption>('WALLET');
+  const [checkoutWallet, setCheckoutWallet] = useState<WalletSummary | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
+
+  useEffect(() => {
+    if (!checkoutTarget) return;
+    setCheckoutMethod('WALLET');
+    paymentApi.getMyWallet().then(setCheckoutWallet).catch(() => {});
+  }, [checkoutTarget]);
 
   // Create course modal (Teacher/Admin)
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -223,8 +238,18 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
     try {
       const res = await courseApi.checkoutCourse(checkoutTarget.id, {
         joinCode: checkoutTarget.enrollmentMode === 'CODE_ONLY' ? checkoutJoinCode.trim() : undefined,
-        paymentMethod: 'MOCK',
+        paymentMethod: checkoutMethod,
       });
+      if (res.mode === 'REDIRECT' && res.paymentUrl) {
+        if (res.paymentUrl.startsWith('http') && !res.paymentUrl.includes('#/payment-result')) {
+          window.location.href = res.paymentUrl;
+          return;
+        }
+        setCheckoutTarget(null);
+        window.location.hash = `#/payment-result?txnRef=${encodeURIComponent(res.txnRef || '')}&mode=simulator`;
+        return;
+      }
+      notifyWalletChanged();
       setCheckoutTarget(null);
       setCheckoutJoinCode('');
       showToast('success', res.message || `Đã thanh toán & đăng ký "${checkoutTarget.name}" thành công!`);
@@ -873,9 +898,88 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
                 </div>
               )}
 
-              <p className="text-[11px] text-on-surface-variant">
-                Chế độ thanh toán thử nghiệm (MOCK): xác nhận để mở khóa ngay toàn bộ học liệu, lịch học, phòng học Online và bài tập của lớp.
-              </p>
+              <div className="space-y-2">
+                <label className="block text-xs font-bold uppercase tracking-wider text-on-surface-variant">
+                  Chọn phương thức thanh toán
+                </label>
+
+                <label
+                  className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+                    checkoutMethod === 'WALLET' ? 'border-primary bg-primary/5' : 'border-outline-variant/60 bg-surface'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="coursePayMethod"
+                    checked={checkoutMethod === 'WALLET'}
+                    onChange={() => setCheckoutMethod('WALLET')}
+                    className="mt-1 accent-primary"
+                  />
+                  <div className="flex-1 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-on-surface">Số dư Ví NipponMaster</span>
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                        {checkoutWallet ? formatVnd(checkoutWallet.balanceVnd) : '...'}
+                      </span>
+                    </div>
+                    {checkoutWallet && checkoutWallet.balanceVnd < (checkoutTarget.priceVnd || 0) && (
+                      <div className="mt-1 flex items-center justify-between text-[11px] text-error font-semibold">
+                        <span>Thiếu {formatVnd((checkoutTarget.priceVnd || 0) - checkoutWallet.balanceVnd)}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCheckoutTarget(null);
+                            window.location.hash = '#/wallet';
+                          }}
+                          className="underline text-primary font-bold cursor-pointer"
+                        >
+                          Nạp tiền ngay →
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </label>
+
+                {(checkoutWallet?.vnpayConfigured ?? true) && (
+                  <label
+                    className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+                      checkoutMethod === 'VNPAY_SANDBOX' ? 'border-primary bg-primary/5' : 'border-outline-variant/60 bg-surface'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="coursePayMethod"
+                      checked={checkoutMethod === 'VNPAY_SANDBOX'}
+                      onChange={() => setCheckoutMethod('VNPAY_SANDBOX')}
+                      className="mt-1 accent-primary"
+                    />
+                    <div className="text-xs">
+                      <span className="font-extrabold text-on-surface">VNPay Sandbox (Ngân hàng NCB)</span>
+                      <p className="text-[11px] text-on-surface-variant mt-0.5">Thanh toán trực tiếp bằng thẻ test NCB (OTP 123456).</p>
+                    </div>
+                  </label>
+                )}
+
+                {checkoutWallet?.sandboxSimulatorEnabled && (
+                  <label
+                    className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+                      checkoutMethod === 'DEV_SIMULATOR' ? 'border-primary bg-primary/5' : 'border-outline-variant/60 bg-surface'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="coursePayMethod"
+                      checked={checkoutMethod === 'DEV_SIMULATOR'}
+                      onChange={() => setCheckoutMethod('DEV_SIMULATOR')}
+                      className="mt-1 accent-primary"
+                    />
+                    <div className="text-xs">
+                      <span className="font-extrabold text-on-surface">Giả lập NCB nội bộ (Dev Simulator)</span>
+                      <p className="text-[11px] text-on-surface-variant mt-0.5">Nhập OTP 123456 trực tiếp trên ứng dụng.</p>
+                    </div>
+                  </label>
+                )}
+              </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-outline-variant/40">
                 <button
@@ -888,12 +992,19 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
                 </button>
                 <button
                   type="submit"
-                  disabled={checkingOut}
+                  disabled={
+                    checkingOut ||
+                    (checkoutMethod === 'WALLET' &&
+                      !!checkoutWallet &&
+                      checkoutWallet.balanceVnd < (checkoutTarget.priceVnd || 0))
+                  }
                   className="px-5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   {checkingOut
-                    ? 'Đang thanh toán...'
-                    : `Thanh toán ${formatCoursePrice(checkoutTarget.priceVnd)}`}
+                    ? 'Đang xử lý...'
+                    : checkoutMethod === 'WALLET'
+                      ? `Thanh toán Ví (${formatCoursePrice(checkoutTarget.priceVnd)})`
+                      : `Qua cổng Sandbox (${formatCoursePrice(checkoutTarget.priceVnd)})`}
                 </button>
               </div>
             </form>
