@@ -27,6 +27,7 @@ public class VnPayGatewayService {
     private static final ZoneId VN_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final DateTimeFormatter VNP_TIME_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     private static final Pattern VNP_KEY_PATTERN = Pattern.compile("^vnp_[A-Za-z0-9]+$");
+    private static final Pattern BANK_CODE_PATTERN = Pattern.compile("^[A-Za-z0-9]{2,20}$");
     private static final Pattern IPV4_PATTERN = Pattern.compile(
             "^((25[0-5]|2[0-4]\\d|[01]?\\d\\d?)\\.){3}(25[0-5]|2[0-4]\\d|[01]?\\d\\d?)$"
     );
@@ -41,6 +42,18 @@ public class VnPayGatewayService {
             OffsetDateTime createdAt,
             OffsetDateTime expiresAt
     ) {
+        return buildPaymentUrl(txnRef, amountVnd, orderInfo, clientIp, createdAt, expiresAt, null);
+    }
+
+    public String buildPaymentUrl(
+            String txnRef,
+            long amountVnd,
+            String orderInfo,
+            String clientIp,
+            OffsetDateTime createdAt,
+            OffsetDateTime expiresAt,
+            String bankCode
+    ) {
         if (!config.isVnPayConfigured()) {
             throw new BusinessException("VNPay Sandbox chưa được cấu hình (thiếu VNPAY_TMN_CODE hoặc VNPAY_HASH_SECRET)");
         }
@@ -54,6 +67,12 @@ public class VnPayGatewayService {
         vnpParams.put("vnp_TmnCode", config.getTmnCode().trim());
         vnpParams.put("vnp_Amount", String.valueOf(Math.multiplyExact(amountVnd, 100L)));
         vnpParams.put("vnp_CurrCode", "VND");
+        if (bankCode != null) {
+            String cleanBank = bankCode.trim().toUpperCase(Locale.ROOT);
+            if (BANK_CODE_PATTERN.matcher(cleanBank).matches()) {
+                vnpParams.put("vnp_BankCode", cleanBank);
+            }
+        }
         vnpParams.put("vnp_TxnRef", txnRef);
         vnpParams.put("vnp_OrderInfo", sanitizeOrderInfo(orderInfo));
         vnpParams.put("vnp_OrderType", "other");

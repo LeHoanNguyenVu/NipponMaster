@@ -3,6 +3,7 @@ package com.nihongo.api.modules.payment.wallet;
 import com.nihongo.api.common.dto.ApiResponse;
 import com.nihongo.api.modules.payment.gateway.PaymentOrderService;
 import com.nihongo.api.modules.payment.gateway.PaymentOrderService.CallbackOutcome;
+import com.nihongo.api.modules.payment.gateway.SePayWebhookService;
 import com.nihongo.api.modules.payment.gateway.VnPayConfig;
 import com.nihongo.api.modules.payment.wallet.WalletDtos.*;
 import io.swagger.v3.oas.annotations.Operation;
@@ -32,6 +33,7 @@ public class WalletController {
 
     private final WalletService walletService;
     private final PaymentOrderService paymentOrderService;
+    private final SePayWebhookService sePayWebhookService;
     private final VnPayConfig vnPayConfig;
 
     @GetMapping("/wallet/me")
@@ -49,7 +51,7 @@ public class WalletController {
     ) {
         String ip = extractClientIp(httpRequest);
         PaymentOrderDto order = paymentOrderService.createTopUpOrder(
-                currentUserId(auth), req.amountVnd(), req.gateway(), ip
+                currentUserId(auth), req.amountVnd(), req.gateway(), req.bankCode(), ip
         );
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Đã tạo phiên nạp tiền", order));
@@ -119,6 +121,30 @@ public class WalletController {
             String safeTxnRef = PaymentOrderService.sanitizeTxnRef(params != null ? params.get("vnp_TxnRef") : null);
             log.error("Unhandled error in VNPay IPN txnRef={}: {}", safeTxnRef, ex.getMessage());
             return ResponseEntity.ok(new VnPayIpnResponse("99", "Unknown error"));
+        }
+    }
+
+    /**
+     * SePay Webhook (server-to-server): xác thực HMAC-SHA256 qua header X-SePay-Signature + X-SePay-Timestamp,
+     * tự động chốt đơn VietQR & cộng Ví ngay lập tức.
+     */
+    @PostMapping("/payments/sepay/webhook")
+    @Operation(summary = "SePay VietQR Webhook callback (verify HMAC-SHA256)")
+    public ResponseEntity<Map<String, Object>> handleSePayWebhook(
+            @RequestBody byte[] rawBody,
+            @RequestHeader(value = "X-SePay-Signature", required = false) String signature,
+            @RequestHeader(value = "X-SePay-Timestamp", required = false) String timestamp
+    ) {
+        try {
+            Map<String, Object> result = sePayWebhookService.handleWebhook(rawBody, signature, timestamp);
+            return ResponseEntity.ok(result);
+        } catch (org.springframework.security.access.AccessDeniedException ex) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("success", false, "message", "Invalid signature"));
+        } catch (Exception ex) {
+            log.error("Unhandled error in SePay webhook: {}", ex.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("success", false, "message", "Webhook processing error"));
         }
     }
 

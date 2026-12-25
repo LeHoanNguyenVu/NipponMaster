@@ -114,7 +114,7 @@ export default function PaymentResultScreen({ onNavigate }: PaymentResultScreenP
             <div className="w-12 h-12 mx-auto rounded-2xl bg-sky-500/15 text-sky-700 flex items-center justify-center">
               <Landmark size={24} />
             </div>
-            <h2 className="text-lg font-extrabold text-on-surface">Xác thực OTP Ngân hàng NCB (Dev Sandbox)</h2>
+            <h2 className="text-lg font-extrabold text-on-surface">Xác nhận thanh toán nhanh</h2>
             <p className="text-xs text-on-surface-variant">
               Mã giao dịch: <strong className="font-mono text-on-surface">{order.txnRef}</strong>
             </p>
@@ -132,7 +132,7 @@ export default function PaymentResultScreen({ onNavigate }: PaymentResultScreenP
           )}
 
           <div>
-            <label className="block text-xs font-bold text-on-surface mb-1.5">Nhập mã OTP giả lập (mặc định: 123456)</label>
+            <label className="block text-xs font-bold text-on-surface mb-1.5">Nhập mã xác nhận giao dịch</label>
             <input
               type="text"
               required
@@ -192,7 +192,7 @@ export default function PaymentResultScreen({ onNavigate }: PaymentResultScreenP
           <p className="text-xs text-on-surface-variant">
             {error
               || (isPaid
-                ? 'Hệ thống đã xác thực chữ ký giao dịch và cập nhật quyền lợi tức thì.'
+                ? 'Hệ thống đã xác nhận thanh toán và cập nhật quyền lợi tức thì.'
                 : `Trạng thái: ${order?.status || statusHint || 'FAILED'}. Không có khoản tiền nào bị trừ.`)}
           </p>
         </div>
@@ -210,7 +210,8 @@ export default function PaymentResultScreen({ onNavigate }: PaymentResultScreenP
             <div className="flex justify-between">
               <span className="text-on-surface-variant">Cổng thanh toán:</span>
               <span className="font-semibold text-on-surface">
-                {order.gateway} {order.bankCode ? `(${order.bankCode})` : ''}
+                {order.gateway === 'VNPAY_SANDBOX' ? 'Cổng VNPay' : 'Thanh toán nội bộ'}{' '}
+                {order.bankCode && order.bankCode !== 'NCB_SIM' ? `(${order.bankCode})` : ''}
               </span>
             </div>
             {order.gatewayTransactionNo && (

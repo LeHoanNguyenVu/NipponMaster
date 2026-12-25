@@ -191,6 +191,17 @@ public class SubscriptionService {
                 .build();
 
         Subscription saved = subscriptionRepository.save(subscription);
+
+        // Tự động cập nhật cấp độ JLPT hiện tại của học viên khi mua gói theo cấp độ (VD: N3 -> N4)
+        if (plan.getPlanType() == SubscriptionPlan.PlanType.SINGLE_LEVEL && plan.getJlptLevel() != null) {
+            userRepository.findById(userId).ifPresent(user -> {
+                if (user.getRole() == User.Role.STUDENT || user.getRole() == User.Role.USER) {
+                    user.setJlptLevel(plan.getJlptLevel());
+                    userRepository.save(user);
+                }
+            });
+        }
+
         log.info("Tạo subscription thành công cho user {} — gói: {} ({}) qua {}",
                 userId, plan.getName(), plan.getJlptLevel(), saved.getPaymentProvider());
 

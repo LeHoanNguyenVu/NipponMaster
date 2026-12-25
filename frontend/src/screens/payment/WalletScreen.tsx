@@ -102,7 +102,7 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
             Ví & Lịch sử Thanh toán
           </h1>
           <p className="text-sm text-on-surface-variant mt-0.5">
-            Nạp tiền qua VNPay Sandbox (NCB) để mua khóa học Giảng viên hoặc mở khóa gói JLPT hệ thống.
+            Nạp tiền qua ngân hàng để mua khóa học Giảng viên hoặc mở khóa các gói cấp độ JLPT.
           </p>
         </div>
 
@@ -148,7 +148,7 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
                 </div>
                 <span className="px-2.5 py-1 rounded-full bg-white/15 text-[11px] font-bold inline-flex items-center gap-1">
                   <ShieldCheck size={13} />
-                  {wallet.vnpayConfigured ? 'VNPay Sandbox sẵn sàng' : 'Dev Simulator'}
+                  {wallet.vnpayConfigured ? 'Thanh toán trực tuyến sẵn sàng' : 'Thanh toán nội bộ'}
                 </span>
               </div>
 
@@ -188,7 +188,7 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
               <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-2">
                 {formatVnd(wallet.totalDepositedVnd)}
               </p>
-              <p className="text-[11px] text-on-surface-variant mt-2">Qua cổng VNPay Sandbox (NCB)</p>
+              <p className="text-[11px] text-on-surface-variant mt-2">Qua cổng thanh toán ngân hàng</p>
             </div>
 
             <div className="rounded-2xl bg-surface-container-lowest border border-outline-variant/60 p-5 flex flex-col justify-between">
@@ -237,7 +237,7 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
                   onClick={() => setShowTopUp(true)}
                   className="px-4 py-2 rounded-xl bg-primary/10 text-primary text-xs font-bold hover:bg-primary/20 cursor-pointer"
                 >
-                  + Nạp tiền thử nghiệm ngay
+                  + Nạp tiền ngay
                 </button>
               </div>
             ) : (
@@ -300,6 +300,10 @@ function StudentWalletView({ onNavigate }: WalletScreenProps) {
         onClose={() => setShowTopUp(false)}
         vnpayConfigured={wallet?.vnpayConfigured ?? true}
         sandboxSimulatorEnabled={wallet?.sandboxSimulatorEnabled ?? true}
+        sepayConfigured={wallet?.sepayConfigured ?? false}
+        sepayBankCode={wallet?.sepayBankCode}
+        sepayBankAccount={wallet?.sepayBankAccount}
+        sepayAccountName={wallet?.sepayAccountName}
         minTopupVnd={wallet?.minTopupVnd}
         maxTopupVnd={wallet?.maxTopupVnd}
       />

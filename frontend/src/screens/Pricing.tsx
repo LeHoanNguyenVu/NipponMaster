@@ -43,7 +43,8 @@ export default function Pricing() {
   const [walletInfo, setWalletInfo] = useState<WalletSummary | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [successPlanId, setSuccessPlanId] = useState<number | null>(null);
-  const { user, fetchMe } = useAuthStore();
+  const [switchingLevel, setSwitchingLevel] = useState<string | null>(null);
+  const { user, fetchMe, updateUserLevel } = useAuthStore();
 
   useEffect(() => {
     if (!confirmPlan || !user) return;
@@ -445,11 +446,32 @@ export default function Pricing() {
 
                 {/* Action */}
                 {owned ? (
-                  <div
-                    className="w-full py-3 bg-secondary/10 text-secondary rounded-xl text-sm font-bold flex items-center justify-center gap-2"
-                  >
-                    <BadgeCheck size={16} /> {t('pricing:single.owned', 'Đã sở hữu')}
-                  </div>
+                  plan.jlptLevel && user?.jlptLevel?.toUpperCase() !== plan.jlptLevel.toUpperCase() ? (
+                    <button
+                      type="button"
+                      disabled={switchingLevel === plan.jlptLevel}
+                      onClick={async () => {
+                        setSwitchingLevel(plan.jlptLevel!);
+                        try {
+                          await updateUserLevel(plan.jlptLevel!);
+                        } finally {
+                          setSwitchingLevel(null);
+                        }
+                      }}
+                      className="w-full py-3 bg-secondary text-white hover:opacity-95 rounded-xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    >
+                      <BadgeCheck size={16} />
+                      {switchingLevel === plan.jlptLevel
+                        ? 'Đang chuyển...'
+                        : `Đã sở hữu • Chuyển sang ${plan.jlptLevel}`}
+                    </button>
+                  ) : (
+                    <div
+                      className="w-full py-3 bg-secondary/10 text-secondary rounded-xl text-sm font-bold flex items-center justify-center gap-2"
+                    >
+                      <BadgeCheck size={16} /> {t('pricing:single.owned', 'Đang học cấp độ này')}
+                    </div>
+                  )
                 ) : (
                   <Button
                     onClick={() => setConfirmPlan(plan)}
@@ -580,29 +602,9 @@ export default function Pricing() {
                   />
                   <div className="text-xs">
                     <span className="font-extrabold text-on-surface flex items-center gap-1.5">
-                      <Landmark size={14} className="text-sky-600" /> VNPay Sandbox (Ngân hàng NCB)
+                      <Landmark size={14} className="text-sky-600" /> Thanh toán qua Ngân hàng (VNPay)
                     </span>
-                    <p className="text-[11px] text-on-surface-variant mt-0.5">Thanh toán trực tiếp bằng thẻ test NCB (OTP 123456).</p>
-                  </div>
-                </label>
-              )}
-
-              {walletInfo?.sandboxSimulatorEnabled && (
-                <label
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
-                    paymentMethod === 'DEV_SIMULATOR' ? 'border-primary bg-primary/5' : 'border-outline-variant/60 bg-surface'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="planPayMethod"
-                    checked={paymentMethod === 'DEV_SIMULATOR'}
-                    onChange={() => setPaymentMethod('DEV_SIMULATOR')}
-                    className="mt-1 accent-primary"
-                  />
-                  <div className="text-xs">
-                    <span className="font-extrabold text-on-surface">Giả lập NCB nội bộ (Dev Simulator)</span>
-                    <p className="text-[11px] text-on-surface-variant mt-0.5">Xác thực OTP 123456 trực tiếp trên ứng dụng.</p>
+                    <p className="text-[11px] text-on-surface-variant mt-0.5">Thanh toán trực tiếp bằng thẻ ATM nội địa hoặc VNPay QR.</p>
                   </div>
                 </label>
               )}
@@ -633,7 +635,7 @@ export default function Pricing() {
                   ? (i18n.language === 'en' ? 'Processing...' : 'Đang xử lý...')
                   : paymentMethod === 'WALLET'
                     ? `Thanh toán Ví (${formatVnd(confirmPlan.price)})`
-                    : `Qua cổng Sandbox (${formatVnd(confirmPlan.price)})`}
+                    : `Thanh toán Ngân hàng (${formatVnd(confirmPlan.price)})`}
               </button>
             </div>
           </div>

@@ -37,6 +37,7 @@ public class PaymentOrderService {
 
     public static final String GATEWAY_VNPAY = "VNPAY_SANDBOX";
     public static final String GATEWAY_SIMULATOR = "DEV_SIMULATOR";
+    public static final String GATEWAY_SEPAY = "SEPAY_VIETQR";
     public static final String ORDER_TOPUP = "WALLET_TOPUP";
     public static final String ORDER_COURSE_DIRECT = "COURSE_DIRECT";
     public static final String ORDER_SUBSCRIPTION_DIRECT = "SUBSCRIPTION_DIRECT";
@@ -60,6 +61,9 @@ public class PaymentOrderService {
     @Autowired(required = false)
     private SocialRateLimiter rateLimiter;
 
+    @Autowired(required = false)
+    private SePayConfig sePayConfig;
+
     /**
      * Extension hook cho Phase 2 (COURSE_DIRECT, SUBSCRIPTION_DIRECT) xử lý sau khi cổng thanh toán xác nhận PAID.
      */
@@ -79,6 +83,17 @@ public class PaymentOrderService {
 
     @Transactional
     public PaymentOrderDto createTopUpOrder(Long userId, long amountVnd, String requestedGateway, String clientIp) {
+        return createTopUpOrder(userId, amountVnd, requestedGateway, null, clientIp);
+    }
+
+    @Transactional
+    public PaymentOrderDto createTopUpOrder(
+            Long userId,
+            long amountVnd,
+            String requestedGateway,
+            String bankCode,
+            String clientIp
+    ) {
         if (rateLimiter != null) {
             rateLimiter.checkLimit("payment_topup", userId, 15, 600L, "Bạn thao tác nạp tiền quá nhanh. Vui lòng thử lại sau ít phút.");
         }
@@ -100,7 +115,8 @@ public class PaymentOrderService {
                 requestedGateway,
                 "Nap tien vi NipponMaster " + amountVnd + " VND",
                 null,
-                clientIp
+                clientIp,
+                bankCode
         );
     }
 
@@ -115,6 +131,21 @@ public class PaymentOrderService {
             String metadataJson,
             String clientIp
     ) {
+        return createGatewayOrder(userId, orderType, targetId, amountVnd, requestedGateway, orderInfo, metadataJson, clientIp, null);
+    }
+
+    @Transactional
+    public PaymentOrderDto createGatewayOrder(
+            Long userId,
+            String orderType,
+            Long targetId,
+            long amountVnd,
+            String requestedGateway,
+            String orderInfo,
+            String metadataJson,
+            String clientIp,
+            String bankCode
+    ) {
         String gateway = resolveGateway(requestedGateway);
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
 
@@ -126,15 +157,22 @@ public class PaymentOrderService {
             if (existingPending.isPresent()) {
                 PaymentOrderRow existing = existingPending.get();
                 OffsetDateTime exp = existing.expiresAt() != null ? existing.expiresAt() : now.plusMinutes(15);
-                String reusedUrl = GATEWAY_VNPAY.equals(gateway)
-                        ? vnPayGatewayService.buildPaymentUrl(existing.txnRef(), amountVnd, orderInfo, clientIp, now, exp)
-                        : vnPayConfig.getFrontendResultUrl() + "?txnRef=" + existing.txnRef() + "&mode=simulator";
+                String reusedUrl;
+                if (GATEWAY_VNPAY.equals(gateway)) {
+                    reusedUrl = vnPayGatewayService.buildPaymentUrl(existing.txnRef(), amountVnd, orderInfo, clientIp, now, exp, bankCode);
+                } else if (GATEWAY_SEPAY.equals(gateway) && sePayConfig != null) {
+                    reusedUrl = sePayConfig.buildQrUrl(amountVnd, existing.txnRef());
+                } else {
+                    reusedUrl = vnPayConfig.getFrontendResultUrl() + "?txnRef=" + existing.txnRef() + "&mode=simulator";
+                }
                 return toDto(existing, reusedUrl);
             }
         }
 
         String txnRef = generateTxnRef();
-        OffsetDateTime expiresAt = now.plusMinutes(15);
+        OffsetDateTime expiresAt = GATEWAY_SEPAY.equals(gateway)
+                ? now.plusMinutes(10)
+                : now.plusMinutes(15);
 
         PaymentOrderRow saved = walletRepository.insertOrder(
                 txnRef, userId, orderType, targetId, amountVnd, gateway, metadataJson, expiresAt
@@ -143,8 +181,10 @@ public class PaymentOrderService {
         String paymentUrl;
         if (GATEWAY_VNPAY.equals(gateway)) {
             paymentUrl = vnPayGatewayService.buildPaymentUrl(
-                    txnRef, amountVnd, orderInfo, clientIp, now, expiresAt
+                    txnRef, amountVnd, orderInfo, clientIp, now, expiresAt, bankCode
             );
+        } else if (GATEWAY_SEPAY.equals(gateway) && sePayConfig != null) {
+            paymentUrl = sePayConfig.buildQrUrl(amountVnd, txnRef);
         } else {
             paymentUrl = vnPayConfig.getFrontendResultUrl()
                     + "?txnRef=" + txnRef + "&mode=simulator";
@@ -317,12 +357,21 @@ public class PaymentOrderService {
         if (!isAdmin && !order.userId().equals(userId)) {
             throw new AccessDeniedException("Bạn không có quyền xem đơn thanh toán này");
         }
+        if ("PENDING".equals(order.status())
+                && order.expiresAt() != null
+                && OffsetDateTime.now(ZoneOffset.UTC).isAfter(order.expiresAt())) {
+            markOrderExpiredCommitted(order.id(), order.bankCode());
+            order = walletRepository.findOrderByTxnRef(txnRef).orElse(order);
+        }
         return toDto(order, null);
     }
 
-    private void settlePaidOrder(PaymentOrderRow order) {
+    void settlePaidOrder(PaymentOrderRow order) {
         if (ORDER_TOPUP.equals(order.orderType())) {
             WalletRow wallet = walletService.getOrCreateUserWallet(order.userId());
+            String viaLabel = GATEWAY_SEPAY.equals(order.gateway())
+                    ? "VietQR (SePay)"
+                    : GATEWAY_VNPAY.equals(order.gateway()) ? "VNPay" : "Hệ thống";
             boolean credited = walletService.credit(
                     wallet.id(),
                     order.amountVnd(),
@@ -330,8 +379,7 @@ public class PaymentOrderService {
                     "PAYMENT_ORDER",
                     order.id(),
                     "order:topup:" + order.txnRef(),
-                    "Nạp tiền vào Ví qua " + (GATEWAY_VNPAY.equals(order.gateway()) ? "VNPay Sandbox" : "NCB Simulator")
-                            + " (" + order.txnRef() + ")"
+                    "Nạp tiền vào Ví qua " + viaLabel + " (" + order.txnRef() + ")"
             );
             if (credited) {
                 runAfterCommit(() -> eventBroadcaster.ifPresent(b -> b.sendToUser(order.userId(), "WALLET_UPDATED", Map.of(
@@ -355,6 +403,12 @@ public class PaymentOrderService {
 
     private String resolveGateway(String requestedGateway) {
         String normalized = requestedGateway == null ? "" : requestedGateway.trim().toUpperCase(Locale.ROOT);
+        if (GATEWAY_SEPAY.equals(normalized) || "SEPAY".equals(normalized) || "VIETQR".equals(normalized)) {
+            if (sePayConfig == null || !sePayConfig.isConfigured()) {
+                throw new BusinessException("Cổng VietQR tự động chưa được cấu hình");
+            }
+            return GATEWAY_SEPAY;
+        }
         if (GATEWAY_SIMULATOR.equals(normalized)) {
             if (!vnPayConfig.isSimulatorAllowed()) {
                 throw new BusinessException("Chế độ giả lập Sandbox không khả dụng");

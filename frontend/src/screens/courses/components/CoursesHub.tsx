@@ -970,28 +970,8 @@ export default function CoursesHub({ onOpenCourse }: CoursesHubProps) {
                       className="mt-1 accent-primary"
                     />
                     <div className="text-xs">
-                      <span className="font-extrabold text-on-surface">VNPay Sandbox (Ngân hàng NCB)</span>
-                      <p className="text-[11px] text-on-surface-variant mt-0.5">Thanh toán trực tiếp bằng thẻ test NCB (OTP 123456).</p>
-                    </div>
-                  </label>
-                )}
-
-                {checkoutWallet?.sandboxSimulatorEnabled && (
-                  <label
-                    className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
-                      checkoutMethod === 'DEV_SIMULATOR' ? 'border-primary bg-primary/5' : 'border-outline-variant/60 bg-surface'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="coursePayMethod"
-                      checked={checkoutMethod === 'DEV_SIMULATOR'}
-                      onChange={() => setCheckoutMethod('DEV_SIMULATOR')}
-                      className="mt-1 accent-primary"
-                    />
-                    <div className="text-xs">
-                      <span className="font-extrabold text-on-surface">Giả lập NCB nội bộ (Dev Simulator)</span>
-                      <p className="text-[11px] text-on-surface-variant mt-0.5">Nhập OTP 123456 trực tiếp trên ứng dụng.</p>
+                      <span className="font-extrabold text-on-surface">Thanh toán qua Ngân hàng (VNPay)</span>
+                      <p className="text-[11px] text-on-surface-variant mt-0.5">Thanh toán trực tiếp bằng thẻ ATM nội địa hoặc VNPay QR.</p>
                     </div>
                   </label>
                 )}

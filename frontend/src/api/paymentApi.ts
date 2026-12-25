@@ -32,6 +32,10 @@ export interface WalletSummary {
   minPayoutVnd: number;
   vnpayConfigured: boolean;
   sandboxSimulatorEnabled: boolean;
+  sepayConfigured?: boolean;
+  sepayBankCode?: string | null;
+  sepayBankAccount?: string | null;
+  sepayAccountName?: string | null;
   recentTransactions: WalletTransaction[];
 }
 
@@ -41,7 +45,7 @@ export interface PaymentOrder {
   orderType: 'WALLET_TOPUP' | 'COURSE_DIRECT' | 'SUBSCRIPTION_DIRECT';
   targetId?: number | null;
   amountVnd: number;
-  gateway: 'VNPAY_SANDBOX' | 'DEV_SIMULATOR';
+  gateway: 'VNPAY_SANDBOX' | 'DEV_SIMULATOR' | 'SEPAY_VIETQR';
   status: 'PENDING' | 'PAID' | 'FAILED' | 'EXPIRED' | 'CANCELLED';
   bankCode?: string | null;
   gatewayTransactionNo?: string | null;
@@ -147,8 +151,16 @@ export const paymentApi = {
     return unwrap<WalletSummary>(res);
   },
 
-  async createTopUp(amountVnd: number, gateway?: 'VNPAY_SANDBOX' | 'DEV_SIMULATOR'): Promise<PaymentOrder> {
-    const res = await axiosClient.post('/wallet/topup', { amountVnd, gateway });
+  async createTopUp(
+    amountVnd: number,
+    gateway?: 'VNPAY_SANDBOX' | 'DEV_SIMULATOR' | 'SEPAY_VIETQR',
+    bankCode?: string
+  ): Promise<PaymentOrder> {
+    const res = await axiosClient.post('/wallet/topup', {
+      amountVnd,
+      gateway,
+      bankCode: bankCode || undefined,
+    });
     return unwrap<PaymentOrder>(res);
   },
 

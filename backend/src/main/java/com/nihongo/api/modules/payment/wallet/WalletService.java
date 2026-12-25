@@ -1,11 +1,13 @@
 package com.nihongo.api.modules.payment.wallet;
 
 import com.nihongo.api.common.exception.BusinessException;
+import com.nihongo.api.modules.payment.gateway.SePayConfig;
 import com.nihongo.api.modules.payment.gateway.VnPayConfig;
 import com.nihongo.api.modules.payment.wallet.WalletDtos.WalletSummaryDto;
 import com.nihongo.api.modules.payment.wallet.WalletDtos.WalletTransactionDto;
 import com.nihongo.api.modules.payment.wallet.WalletRepository.WalletRow;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,10 +26,14 @@ public class WalletService {
     private final WalletRepository walletRepository;
     private final VnPayConfig vnPayConfig;
 
+    @Autowired(required = false)
+    private SePayConfig sePayConfig;
+
     @Transactional
     public WalletSummaryDto getMyWallet(Long userId) {
         WalletRow wallet = walletRepository.getOrCreateUserWallet(userId);
         List<WalletTransactionDto> recent = walletRepository.findRecentTransactions(wallet.id(), 30);
+        boolean sepayReady = sePayConfig != null && sePayConfig.isConfigured();
         return new WalletSummaryDto(
                 wallet.id(),
                 wallet.ownerType(),
@@ -44,6 +50,10 @@ public class WalletService {
                 getMinPayoutVnd(),
                 vnPayConfig.isVnPayConfigured(),
                 vnPayConfig.isSimulatorAllowed(),
+                sepayReady,
+                sepayReady ? sePayConfig.getBankCode() : null,
+                sepayReady ? sePayConfig.getBankAccount() : null,
+                sepayReady ? sePayConfig.getAccountName() : null,
                 recent
         );
     }

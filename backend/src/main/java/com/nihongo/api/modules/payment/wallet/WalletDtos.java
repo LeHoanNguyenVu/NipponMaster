@@ -44,6 +44,10 @@ public final class WalletDtos {
             long minPayoutVnd,
             boolean vnpayConfigured,
             boolean sandboxSimulatorEnabled,
+            boolean sepayConfigured,
+            String sepayBankCode,
+            String sepayBankAccount,
+            String sepayAccountName,
             List<WalletTransactionDto> recentTransactions
     ) {
     }
@@ -52,7 +56,8 @@ public final class WalletDtos {
             @NotNull(message = "Số tiền nạp không được để trống")
             @Min(value = 1000, message = "Số tiền nạp không hợp lệ")
             Long amountVnd,
-            String gateway
+            String gateway,
+            String bankCode
     ) {
     }
 

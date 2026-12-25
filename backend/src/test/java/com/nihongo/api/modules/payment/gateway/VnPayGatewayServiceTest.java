@@ -98,6 +98,24 @@ class VnPayGatewayServiceTest {
         assertFalse(gatewayService.verifyCallbackSignature(smuggled));
     }
 
+    @Test
+    void buildPaymentUrlIncludesValidBankCodeAndIgnoresInvalidOne() {
+        OffsetDateTime now = OffsetDateTime.of(2026, 12, 18, 9, 0, 0, 0, ZoneOffset.UTC);
+        String urlWithBank = gatewayService.buildPaymentUrl(
+                "NM261225BANK01", 200_000L, "Nap tien vi", "127.0.0.1", now, now.plusMinutes(15), "ncb"
+        );
+        Map<String, String> parsed = parseQuery(urlWithBank);
+        assertEquals("NCB", parsed.get("vnp_BankCode"));
+        assertTrue(gatewayService.verifyCallbackSignature(parsed));
+
+        String urlBadBank = gatewayService.buildPaymentUrl(
+                "NM261225BANK02", 200_000L, "Nap tien vi", "127.0.0.1", now, now.plusMinutes(15), "NCB&inject=1"
+        );
+        Map<String, String> parsedBad = parseQuery(urlBadBank);
+        assertNull(parsedBad.get("vnp_BankCode"));
+        assertTrue(gatewayService.verifyCallbackSignature(parsedBad));
+    }
+
     private static Map<String, String> parseQuery(String url) {
         String query = URI.create(url).getRawQuery();
         Map<String, String> map = new LinkedHashMap<>();
